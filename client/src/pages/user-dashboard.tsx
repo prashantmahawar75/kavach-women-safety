@@ -58,6 +58,7 @@ export default function UserDashboard() {
         <Button size="sm" variant="outline" onClick={()=>setShowReport(true)} data-testid="button-report-incident"><Plus className="mr-1.5 h-4 w-4"/>Report an incident</Button>
       </div>
 
+      <div className="mb-4 flex gap-2 xl:hidden"><Button className="h-12 flex-1 bg-red-600 text-base font-semibold hover:bg-red-700" onClick={()=>setShowSOS(true)}><AlertTriangle className="mr-2 h-5 w-5"/>{activeSOS?"View active SOS":"Send SOS"}</Button><Button variant="outline" className="h-12" onClick={()=>setPage("book")}><HandHeart className="mr-2 h-4 w-4"/>{activeBooking?"Track help":"Find help"}</Button></div>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
         <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -67,7 +68,7 @@ export default function UserDashboard() {
           <Map height="h-[52vh] min-h-[360px] xl:h-[calc(100vh-255px)] xl:min-h-[500px]" liveMarkers={liveMarkers} onZoneClick={setSelectedZone}/>
         </section>
         <aside className="space-y-4">
-          <section className="rounded-2xl bg-[#0d3737] p-5 text-white shadow-sm">
+          <section className="hidden rounded-2xl bg-[#0d3737] p-5 text-white shadow-sm xl:block">
             <p className="text-xs font-medium text-teal-200">Emergency support</p>
             <h3 className="mt-2 text-xl font-bold">Need help right now?</h3>
             <p className="mt-2 text-sm leading-relaxed text-teal-50/80">Alert nearby helpers and share your current location.</p>
@@ -94,6 +95,7 @@ export default function UserDashboard() {
           </section>
         </aside>
       </div>
+      <a href="tel:112" className="mt-4 block text-center text-sm font-medium text-red-700 underline xl:hidden">Call 112 for emergency services</a>
       <div className="mt-5 flex flex-wrap gap-2 md:hidden">
         <Button className="flex-1" variant="outline" onClick={()=>setPage("book")}><HandHeart className="mr-2 h-4 w-4"/>Find help</Button>
         <Button className="flex-1" variant="outline" onClick={()=>setPage("helper")}><Shield className="mr-2 h-4 w-4"/>Helper</Button>

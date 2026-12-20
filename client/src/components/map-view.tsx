@@ -20,7 +20,7 @@ export default function MapView({ markers, onSelect, focus, className = "h-64", 
   clickHandler.current = onSelect;
   const [tileError, setTileError] = useState(false);
   const [ready, setReady] = useState(false);
-  const [fitted, setFitted] = useState(false);
+  const fitted = useRef(false);
   const lastFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!element.current) return;
@@ -65,11 +65,11 @@ export default function MapView({ markers, onSelect, focus, className = "h-64", 
         marker.onClick?.();
       });
     }
-    if (fitMarkers && !fitted && bounds.isValid()) {
+    if (fitMarkers && !fitted.current && bounds.isValid()) {
       instance.current.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
-      setFitted(true);
+      fitted.current = true;
     }
-  }, [markers, ready, fitMarkers, fitted]);
+  }, [markers, ready, fitMarkers]);
   useEffect(() => {
     if (!ready || !focus || !instance.current) return;
     const key = focus.latitude + "," + focus.longitude;
