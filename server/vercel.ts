@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import express from "express";
-import { registerRoutes } from "../server/routes";
+import { registerRoutes } from "./routes";
 
 // All API routes share a single initialization promise in the function instance.
 const app = express();
