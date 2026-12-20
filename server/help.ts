@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import { notify as exotelSend } from './notifications';
 import { sendHelperEmail } from './alerts';
 import type { Express, RequestHandler } from 'express';
@@ -5,6 +6,7 @@ import { pool } from './db';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { distanceMeters } from './safety';
+import { gpsPoint } from './tracking';
 
 const location = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) });
 const fail = (message: string, status = 400): never => { throw Object.assign(new Error(message), { status }); };
@@ -20,11 +22,12 @@ async function credit(c: PoolClient, user: string, amount: number, kind: string,
   if (!result.rowCount) fail('Insufficient wallet balance');
 }
 async function dispatch(c: PoolClient, booking: any) {
-  const candidates = await c.query(`SELECT h.* FROM helpers h WHERE h.approved AND h.available AND h.user_id<>$1 AND (h.blocked_until IS NULL OR h.blocked_until<=now()) AND h.updated_at>now()-interval '2 minutes' AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.booking_id=$2 AND o.helper_id=h.user_id) AND NOT EXISTS(SELECT 1 FROM help_bookings b WHERE b.helper_id=h.user_id AND b.status='accepted') AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.helper_id=h.user_id AND o.status='pending' AND o.expires_at>now()) FOR UPDATE`, [booking.user_id,booking.id]);
+  const candidates = await c.query(`SELECT h.* FROM helpers h WHERE h.approved AND h.available AND h.user_id<>$1 AND (h.blocked_until IS NULL OR h.blocked_until<=now()) AND h.updated_at>now()-interval '2 minutes' AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.booking_id=$2 AND o.helper_id=h.user_id) AND NOT EXISTS(SELECT 1 FROM help_bookings b WHERE b.helper_id=h.user_id AND b.status='accepted') AND NOT EXISTS(SELECT 1 FROM emergency_events e WHERE e.helper_id=h.user_id AND e.status='accepted') AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.helper_id=h.user_id AND o.status='pending' AND o.expires_at>now()) FOR UPDATE`, [booking.user_id,booking.id]);
   const nearest = candidates.rows.map(h=>({...h,distance:distanceMeters(+booking.latitude,+booking.longitude,+h.latitude,+h.longitude)})).filter(h=>h.distance<=5000).sort((a,b)=>a.distance-b.distance)[0];
   if (!nearest) {
     await c.query("UPDATE help_bookings SET status='unmatched' WHERE id=$1", [booking.id]);
     await credit(c,booking.user_id,8900,'refund',`refund:${booking.id}`);
+    await c.query("DELETE FROM live_locations WHERE kind='booking' AND session_id=$1",[booking.id]);
     return;
   }
   await c.query("INSERT INTO help_offers(booking_id,helper_id,expires_at) VALUES($1,$2,now()+interval '45 seconds')",[booking.id,nearest.user_id]);
@@ -51,7 +54,7 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     CREATE INDEX IF NOT EXISTS help_offer_status ON help_offers(status,expires_at);
   `);
   let working = false;
-  const worker = setInterval(async () => {
+  async function processJobs() {
     if (working) return;
     working = true;
     try {
@@ -66,20 +69,19 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
         await pool.query("UPDATE help_delivery_jobs SET status='processed' WHERE booking_id=$1",[row.id]);
       }
       if (process.env.BREVO_API_KEY && process.env.ALERT_EMAIL_FROM) {
-        const messages = await pool.query("SELECT i.id,i.message,h.email FROM help_inbox i JOIN helpers h ON h.user_id=i.user_id WHERE i.email_status='pending' ORDER BY i.id LIMIT 10");
+        const messages = await pool.query("WITH claimed AS (UPDATE help_inbox SET email_status='sending' WHERE id IN (SELECT id FROM help_inbox WHERE email_status='pending' LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING *) SELECT i.id,i.message,h.email FROM claimed i JOIN helpers h ON h.user_id=i.user_id");
         for (const m of messages.rows) {
           // Mark before sending: a timeout may have been accepted by the provider.
-          await pool.query("UPDATE help_inbox SET email_status='sending' WHERE id=$1",[m.id]);
           try { const accepted = await sendHelperEmail(m.email,m.message); await pool.query('UPDATE help_inbox SET email_status=$2 WHERE id=$1',[m.id,accepted?'queued':'failed']); }
           catch { await pool.query("UPDATE help_inbox SET email_status='unknown' WHERE id=$1",[m.id]); }
         }
       }
     } catch (error) { console.error('Help worker failed', error instanceof Error ? error.message : 'Unknown error'); }
     finally { working = false; }
-  }, 5000);
-  worker.unref();
+  }
+  if (!process.env.VERCEL) setInterval(processJobs, 5000).unref();
   const route = (fn: (req: any,c: PoolClient)=>Promise<any>): RequestHandler => async(req,res)=>{
-    try { const result=await transaction(async c=>{ await c.query("SELECT pg_advisory_xact_lock(7142026)"); await expire(c); if ((req as any).user.id!=='admin') await c.query('INSERT INTO wallets(user_id) VALUES($1) ON CONFLICT DO NOTHING',[(req as any).user.id]); return fn(req,c); }); res.json(result); }
+    try { const result=await transaction(async c=>{ await c.query("SELECT pg_advisory_xact_lock(7142026)"); await expire(c); if ((req as any).user.id!=='admin') await c.query('INSERT INTO wallets(user_id) VALUES($1) ON CONFLICT DO NOTHING',[(req as any).user.id]); return fn(req,c); }); if (process.env.VERCEL) waitUntil(processJobs()); res.json(result); }
     catch(error:any) { res.status(error instanceof z.ZodError?400:error.status||500).json({message:error instanceof z.ZodError?'Please check your form values':error.status?error.message:'Unable to complete this action'}); }
   };
   app.get('/api/help',authenticate,route(async(req,c)=>{
@@ -92,7 +94,7 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
       await c.query(`SELECT o.id,o.expires_at,b.note FROM help_offers o JOIN help_bookings b ON b.id=o.booking_id WHERE o.helper_id=$1 AND o.status='pending' AND b.status='searching'`,[id]),
       await c.query('SELECT * FROM help_inbox WHERE user_id=$1 ORDER BY id DESC LIMIT 10',[id]),
     ];
-    return {balance:wallet.rows[0]?.balance||0,entries:entries.rows,helper:helper.rows[0]||null,bookings:bookings.rows.map(row=>{const {helper_latitude,helper_longitude,helper_updated_at,...b}=row;if(b.status!=='accepted'||helper_latitude==null||Date.now()-new Date(helper_updated_at).getTime()>120000)return b;const distance=distanceMeters(+b.latitude,+b.longitude,+helper_latitude,+helper_longitude);return {...b,distance_meters:Math.round(distance),eta_minutes:Math.max(1,Math.ceil(distance*1.3/75)),eta_method:'walking_estimate'};}),offers:offers.rows,inbox:inbox.rows,demo:process.env.LOCAL_DEMO==='true'&&process.env.NODE_ENV!=='production'};
+    return {balance:wallet.rows[0]?.balance||0,entries:entries.rows,helper:helper.rows[0]||null,bookings:bookings.rows.map(row=>{const {helper_latitude,helper_longitude,helper_updated_at,...b}=row;return b;}),offers:offers.rows,inbox:inbox.rows,demo:process.env.LOCAL_DEMO==='true'&&process.env.NODE_ENV!=='production'};
   }));
   app.post('/api/help/demo-credit',authenticate,route(async(req,c)=>{
     if(process.env.LOCAL_DEMO!=='true'||process.env.NODE_ENV==='production') fail('Live payments are not configured',503);
@@ -103,16 +105,20 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     await c.query('INSERT INTO helpers(user_id,email) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET email=$2',[req.user.id,email]); return {message:'Application sent for admin approval'};
   }));
   app.post('/api/help/availability',authenticate,route(async(req,c)=>{
-    const data=location.extend({available:z.boolean()}).parse(req.body);
+    const data=z.union([location.extend({available:z.boolean()}),z.object({available:z.literal(false)})]).parse(req.body);
     const helper=(await c.query('SELECT * FROM helpers WHERE user_id=$1 FOR UPDATE',[req.user.id])).rows[0];
     if(!helper?.approved) fail('Admin approval is required',403);
-    if(helper.blocked_until&&new Date(helper.blocked_until)>new Date()) fail('Your helper account is blocked for 24 hours',403);
+    if(data.available&&helper.blocked_until&&new Date(helper.blocked_until)>new Date()) fail('Your helper account is blocked for 24 hours',403);
+    if(!data.available){await c.query('UPDATE helpers SET available=false,location_consent=false WHERE user_id=$1',[req.user.id]);return {message:'You are offline'};}
+    if(!('latitude' in data))fail('Location required');
+    if(!('latitude' in data))return;
     await c.query('UPDATE helpers SET available=$2,latitude=$3,longitude=$4,updated_at=now() WHERE user_id=$1',[req.user.id,data.available,data.latitude,data.longitude]); return {message:data.available?'You are available nearby':'You are offline'};
   }));
   app.post('/api/help/book',authenticate,route(async(req,c)=>{
-    const data=location.extend({note:z.string().max(500).default('')}).parse(req.body);
+    const data=location.extend({note:z.string().max(500).default(''),livePoint:gpsPoint.optional()}).parse(req.body);
     if((await c.query("SELECT id FROM help_bookings WHERE user_id=$1 AND status IN ('searching','accepted')",[req.user.id])).rowCount) fail('You already have an active booking',409);
     const booking=(await c.query('INSERT INTO help_bookings(user_id,latitude,longitude,note) VALUES($1,$2,$3,$4) RETURNING *',[req.user.id,data.latitude,data.longitude,data.note])).rows[0];
+    if(data.livePoint){const p=data.livePoint;await c.query("INSERT INTO live_locations(kind,session_id,user_id,sharing,latitude,longitude,accuracy,captured_at,received_at) VALUES ('booking',$1,$2,true,$3,$4,$5,$6,now())",[booking.id,req.user.id,p.latitude,p.longitude,p.accuracy,p.capturedAt]);}
     await credit(c,req.user.id,-8900,'booking',`booking:${booking.id}`); await dispatch(c,booking); return {message:'Booking processed. Check the status below.'};
   }));
   app.post('/api/help/offers/:id/:action',authenticate,route(async(req,c)=>{
@@ -123,6 +129,9 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     if(!b) fail('Booking is no longer available',409);
     await c.query('UPDATE help_offers SET status=$2 WHERE id=$1',[offer.id,action==='accept'?'accepted':'rejected']);
     if(action==='accept') {
+      if((await c.query("SELECT 1 FROM emergency_events WHERE helper_id=$1 AND status='accepted' UNION ALL SELECT 1 FROM help_bookings WHERE helper_id=$1 AND status='accepted'",[req.user.id])).rowCount) fail('You already have an assignment',409);
+      const approved=(await c.query("SELECT 1 FROM helpers WHERE user_id=$1 AND approved AND available AND updated_at>now()-interval '2 minutes' AND (blocked_until IS NULL OR blocked_until<=now())",[req.user.id])).rowCount;
+      if(!approved)fail('Your availability or location expired',409);
       await c.query("UPDATE help_bookings SET status='accepted',helper_id=$2 WHERE id=$1",[b.id,req.user.id]);
       await c.query('INSERT INTO help_delivery_jobs(booking_id) VALUES($1) ON CONFLICT DO NOTHING',[b.id]);
     } else {
@@ -133,7 +142,7 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
       }
       await dispatch(c,b);
     }
-    return {message:action==='accept'?'Request accepted. Go to the shared location.':'Request declined'};
+    return {message:action==='accept'?'Request accepted. Go to the shared location.':'Request declined',bookingId:b.id};
   }));
   app.post('/api/help/bookings/:id/:action',authenticate,route(async(req,c)=>{
     const action=z.enum(['cancel','complete']).parse(req.params.action);
@@ -142,6 +151,7 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     if(action==='complete'&&b.status!=='accepted') fail('A helper must accept first');
     await c.query('UPDATE help_bookings SET status=$2,completed_at=now() WHERE id=$1',[b.id,action==='complete'?'completed':'cancelled']);
     await c.query("UPDATE help_offers SET status='cancelled' WHERE booking_id=$1 AND status='pending'",[b.id]);
+    await c.query("DELETE FROM live_locations WHERE kind='booking' AND session_id=$1",[b.id]);
     if(action==='cancel') await credit(c,b.user_id,8900,'refund',`refund:${b.id}`);
     else {await c.query('INSERT INTO wallets(user_id) VALUES($1) ON CONFLICT DO NOTHING',[b.helper_id]); await credit(c,b.helper_id,6000,'helper earning',`earning:${b.id}`);}
     return {message:action==='complete'?'Help completed. Helper earned ₹60; platform share is ₹29.':'Booking cancelled and ₹89 refunded'};

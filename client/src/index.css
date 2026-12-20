@@ -63,7 +63,7 @@
   * {
     @apply border-border;
   }
-  
+
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
@@ -71,7 +71,6 @@
 
 /* Leaflet Map Styles */
 .leaflet-container {
-  height: 100%;
   width: 100%;
   z-index: 1;
 }

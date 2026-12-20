@@ -52,3 +52,11 @@ Production phone notifications default to disabled. Development uses mock
 notifications. ROUTING_BASE_URL optionally points to an OSRM-compatible
 service. Without it, SOS displays ETA unavailable. Run smoke scripts only
 against local development with mock notifications.
+
+## Live location
+
+The safety map, report form, SOS and community booking use a shared device location service. A manual map pin is identified as a selected point. The assigned helper and requester can opt into live tracking independently, and can stop sharing from the live map. Session polling runs every three seconds and GPS fixes are sent every five seconds when a newer fix is available. Stale locations disappear from peer views. Browser location services must be available and the app must remain open for continued updates. For local development, verify with node scripts/tracking-smoke.mjs.
+
+## Vercel preview
+
+The Vite build is served from dist/public. API requests are handled by api/index.ts, with the same PostgreSQL persistence and Express routes. The preview needs DATABASE_URL and JWT_SECRET, and can optionally use ADMIN_USERNAME, ADMIN_PASSWORD_HASH and ROUTING_BASE_URL. Set these in the Vercel project environment using a reachable cloud PostgreSQL database. The loopback database used for local development cannot serve Vercel. The preview defaults to disabled phone delivery and does not expose demo wallet credits. Notifications use request-driven background processing on Vercel.

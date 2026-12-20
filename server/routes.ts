@@ -1,3 +1,4 @@
+import { registerTrackingRoutes } from './tracking';
 import { registerEmergencyRoutes } from './emergencies';
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
@@ -50,12 +51,12 @@ const requireAdmin = (req: AuthenticatedRequest, res: Response, next: NextFuncti
 };
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  
+
   // Auth routes
   app.post('/api/auth/login', async (req, res) => {
     try {
       const { username, password } = req.body;
-      
+
       if (!username || !password) {
         return res.status(400).json({ message: 'Username and password required' });
       }
@@ -68,7 +69,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           JWT_SECRET,
           { expiresIn: '24h' }
         );
-        
+
         return res.json({
           token,
           user: { id: 'admin', username, role: 'admin', fullName: 'Admin' }
@@ -110,7 +111,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/auth/signup', async (req, res) => {
     try {
       const userData = insertUserSchema.parse(req.body);
-      
+
       // Check if username already exists
       const existingUser = await storage.getUserByUsername(userData.username);
       if (existingUser) {
@@ -119,7 +120,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Hash password
       const hashedPassword = await bcrypt.hash(userData.password, 10);
-      
+
       const user = await storage.createUser({
         ...userData,
         password: hashedPassword,
@@ -188,7 +189,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const { fullName, phone, emergencyContact } = req.body;
-      
+
       if (!fullName || !phone || !emergencyContact) {
         console.log('Missing required fields:', { fullName: !!fullName, phone: !!phone, emergencyContact: !!emergencyContact });
         return res.status(400).json({ message: 'All fields are required' });
@@ -219,7 +220,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error) {
       console.error('Update profile error:', error);
-      res.status(500).json({ 
+      res.status(500).json({
         message: 'Internal server error',
         error: error instanceof Error ? error.message : 'Unknown error'
       });
@@ -234,7 +235,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         status: 'pending',
         userId: req.user?.id
       });
-      
+
       const report = await storage.createReport(reportData);
       res.status(201).json(report);
     } catch (error) {
@@ -364,6 +365,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   await registerHelpRoutes(app, authenticateToken, requireAdmin);
   await registerEmergencyRoutes(app, authenticateToken);
+  await registerTrackingRoutes(app, authenticateToken);
   const httpServer = createServer(app);
   return httpServer;
 }

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import LocationPicker from "@/components/location-picker";
+
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -12,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { getAuthToken } from "@/lib/auth-utils";
-import { MapPin } from "lucide-react";
+
 
 const reportSchema = z.object({
   incidentType: z.string().min(1, "Incident type is required"),
@@ -32,7 +33,6 @@ interface ReportModalProps {
 }
 
 export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
-  const [isGettingLocation, setIsGettingLocation] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -42,7 +42,7 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
       incidentType: "",
       location: "",
       description: "",
-      datetime: "",
+      datetime: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16),
       anonymous: false,
     },
   });
@@ -84,40 +84,6 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
     },
   });
 
-  const getCurrentLocation = () => {
-    if (!navigator.geolocation) {
-      toast({
-        title: "Location not available",
-        description: "Geolocation is not supported by this browser.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setIsGettingLocation(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        form.setValue("latitude", latitude);
-        form.setValue("longitude", longitude);
-        form.setValue("location", `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-        setIsGettingLocation(false);
-        toast({
-          title: "Location acquired",
-          description: "Current location has been set.",
-        });
-      },
-      (error) => {
-        setIsGettingLocation(false);
-        toast({
-          title: "Location error",
-          description: "Failed to get current location.",
-          variant: "destructive",
-        });
-      }
-    );
-  };
-
   const onSubmit = (data: ReportForm) => {
     reportMutation.mutate(data);
   };
@@ -129,8 +95,9 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
           <DialogTitle>Report Incident</DialogTitle>
         </DialogHeader>
 
-        <form 
-          onSubmit={form.handleSubmit(onSubmit)} 
+        <p id="report-dialog-description" className="text-sm text-slate-600">Add an incident and choose its actual location.</p>
+        <form
+          onSubmit={form.handleSubmit(onSubmit)}
           className="space-y-4"
           onKeyDown={(e) => {
             if (e.key === 'Enter' && e.target instanceof HTMLTextAreaElement) {
@@ -165,20 +132,13 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
               <Input
                 id="location"
                 {...form.register("location")}
-                placeholder="Enter address or click map"
+                placeholder="Enter address or choose a point below"
                 className="flex-1"
                 data-testid="input-location"
               />
-              <Button
-                type="button"
-                variant="outline"
-                onClick={getCurrentLocation}
-                disabled={isGettingLocation}
-                data-testid="button-get-location"
-              >
-                <MapPin className="h-4 w-4" />
-              </Button>
+
             </div>
+            {isOpen && <LocationPicker title="Incident location" onChange={point => { form.setValue("latitude", point.latitude); form.setValue("longitude", point.longitude); form.setValue("location", point.latitude.toFixed(5) + ", " + point.longitude.toFixed(5), { shouldValidate: true }); }}/>}
             {form.formState.errors.location && (
               <p className="text-sm text-red-600 mt-1">
                 {form.formState.errors.location.message}
