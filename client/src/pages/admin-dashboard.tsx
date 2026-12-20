@@ -1,3 +1,4 @@
+import HelpPage from './help';
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +14,7 @@ import Map from "@/components/ui/map";
 import type { Report, User, UnsafeZone } from "@shared/schema";
 
 export default function AdminDashboard() {
+  const [showHelp, setShowHelp] = useState(false);
   const [selectedTab, setSelectedTab] = useState("reports");
   const { logout } = useAuth();
   const { toast } = useToast();
@@ -81,6 +83,15 @@ export default function AdminDashboard() {
         variant: "destructive",
       });
     },
+  });
+
+  const rejectReportMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await fetch(`/api/reports/${id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` }, body: JSON.stringify({ status: 'rejected' }) });
+      if (!response.ok) throw new Error('Could not reject report');
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['/api/reports'] }); queryClient.invalidateQueries({ queryKey: ['/api/zones'] }); },
+    onError: (error: Error) => toast({ title: error.message, variant: 'destructive' }),
   });
 
   const deleteReportMutation = useMutation({
@@ -291,6 +302,7 @@ export default function AdminDashboard() {
     }
   };
 
+  if (showHelp) return <HelpPage admin onBack={() => setShowHelp(false)} />;
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
@@ -320,7 +332,7 @@ export default function AdminDashboard() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <Tabs value={selectedTab} onValueChange={setSelectedTab}>
+        <Button className="mb-5 bg-teal-800" onClick={() => setShowHelp(true)}>Community help operations</Button><Tabs value={selectedTab} onValueChange={setSelectedTab}>
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="reports" data-testid="tab-reports">Reports Management</TabsTrigger>
             <TabsTrigger value="users" data-testid="tab-users">User Management</TabsTrigger>
@@ -381,7 +393,7 @@ export default function AdminDashboard() {
                             </div>
                           </TableCell>
                           <TableCell data-testid="text-admin-report-location">{report.location}</TableCell>
-                          <TableCell className="capitalize" data-testid="text-admin-report-type">{report.incidentType}</TableCell>
+                          <TableCell className="min-w-48" data-testid="text-admin-report-type"><strong className="capitalize">{report.incidentType}</strong><p className="text-sm mt-2">{report.description || 'No description supplied'}</p></TableCell>
                           <TableCell data-testid="text-admin-report-date">
                             {report.createdAt ? new Date(report.createdAt).toLocaleDateString() : 'Unknown date'}
                           </TableCell>
@@ -391,6 +403,7 @@ export default function AdminDashboard() {
                             </Badge>
                           </TableCell>
                           <TableCell className="space-x-2">
+                            {report.status === 'pending' && <Button variant="outline" size="sm" disabled={rejectReportMutation.isPending} onClick={() => rejectReportMutation.mutate(report.id)}>Reject</Button>}
                             {report.status === 'pending' && (
                               <Button
                                 variant="default"

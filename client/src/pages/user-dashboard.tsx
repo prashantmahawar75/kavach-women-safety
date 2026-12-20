@@ -1,3 +1,4 @@
+import HelpPage from './help';
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +17,7 @@ import type { MapZone } from "@/types";
 import type { Report } from "@shared/schema";
 
 export default function UserDashboard() {
+  const [showHelp, setShowHelp] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showZoneModal, setShowZoneModal] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -56,6 +58,7 @@ export default function UserDashboard() {
     }
   };
 
+  if (showHelp) return <HelpPage onBack={() => setShowHelp(false)} />;
   // Show profile page if requested
   if (showProfile) {
     return <ProfilePage onBack={() => setShowProfile(false)} />;
@@ -68,7 +71,7 @@ export default function UserDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center">
-              <div className="w-10 h-10 bg-pink-600 rounded-full flex items-center justify-center">
+              <div className="w-10 h-10 bg-teal-800 rounded-full flex items-center justify-center">
                 <Shield className="h-5 w-5 text-white" />
               </div>
               <div className="ml-3">
@@ -100,7 +103,7 @@ export default function UserDashboard() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <section className="mb-6 rounded-2xl bg-slate-900 p-6 text-white sm:p-8"><p className="text-xs uppercase tracking-widest text-teal-200">Safety for everyone</p><h2 className="mt-3 text-3xl font-bold">A safer day starts with support.</h2><p className="mt-3 max-w-xl text-slate-300">Explore reported safety zones, share an incident, or find an approved community helper nearby.</p><Button className="mt-5 bg-teal-600 hover:bg-teal-700" onClick={() => setShowHelp(true)}>Find nearby help · ₹89</Button></section><div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Safety Map - Left Side (Larger) */}
           <div className="lg:col-span-2">
             <Card>

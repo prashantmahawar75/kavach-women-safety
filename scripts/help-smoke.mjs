@@ -1,0 +1,36 @@
+import 'dotenv/config';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const base='http://127.0.0.1:5000';
+async function api(path,token,body,method='POST') { const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},...(method!=='GET'?{body:JSON.stringify(body||{})}:{})});const data=await r.json();return {status:r.status,data}; }
+const suffix=Date.now();const password='Local-test-pass-739!';
+const a=await api('/api/auth/signup',null,{username:`requester${suffix}`,password,fullName:'Local Requester',phone:'+919000000001',emergencyContact:'+919000000002'});
+const b=await api('/api/auth/signup',null,{username:`helper${suffix}`,password,fullName:'Local Helper',phone:'+919000000003',emergencyContact:'+919000000004'});
+assert.equal(a.status,201);assert.equal(b.status,201);
+const adminPassword=fs.readFileSync('.local/admin.txt','utf8').split('Password: ')[1].trim();
+const admin=await api('/api/auth/login',null,{username:'admin',password:adminPassword});assert.equal(admin.status,200);
+const at=a.data.token,bt=b.data.token,dt=admin.data.token;
+assert.equal((await api('/api/help/apply',bt,{email:'helper@example.test'})).status,200);
+assert.equal((await api(`/api/help/admin/${b.data.user.id}/approve`,dt)).status,200);
+assert.equal((await api('/api/help/availability',bt,{latitude:28.61,longitude:77.20,available:true})).status,200);
+await api('/api/help/demo-credit',at);await api('/api/help/demo-credit',at);
+let state=(await api('/api/help',at,null,'GET')).data;assert.equal(state.balance,26700,'demo credit idempotent');
+assert.equal((await api('/api/help/book',at,{latitude:28.61,longitude:77.20,note:'Local automated test'})).status,200);
+assert.equal((await api('/api/help/book',at,{latitude:28.61,longitude:77.20})).status,409);
+let hs=(await api('/api/help',bt,null,'GET')).data;assert.equal(hs.offers.length,1);
+assert.equal((await api(`/api/help/offers/${hs.offers[0].id}/accept`,bt)).status,200);
+assert.equal((await api(`/api/help/offers/${hs.offers[0].id}/accept`,bt)).status,409);
+state=(await api('/api/help',at,null,'GET')).data;let booking=state.bookings[0];assert.equal(booking.status,'accepted');assert.equal(state.balance,17800);
+assert.equal((await api(`/api/help/bookings/${booking.id}/complete`,bt)).status,409,'helper cannot self-complete');
+assert.equal((await api(`/api/help/bookings/${booking.id}/complete`,at)).status,200);
+assert.equal((await api(`/api/help/bookings/${booking.id}/complete`,at)).status,409);
+hs=(await api('/api/help',bt,null,'GET')).data;assert.equal(hs.balance,6000);
+await api('/api/help/availability',bt,{latitude:28.61,longitude:77.20,available:false});
+await api('/api/help/book',at,{latitude:28.61,longitude:77.20});
+state=(await api('/api/help',at,null,'GET')).data;assert.equal(state.balance,17800);assert.equal(state.bookings[0].status,'unmatched');
+for(let i=0;i<3;i++){await api('/api/help/availability',bt,{latitude:28.61,longitude:77.20,available:true});await api('/api/help/book',at,{latitude:28.61,longitude:77.20});hs=(await api('/api/help',bt,null,'GET')).data;assert.equal((await api(`/api/help/offers/${hs.offers[0].id}/reject`,bt)).status,200);}
+hs=(await api('/api/help',bt,null,'GET')).data;assert.equal(hs.helper.reject_count,3);assert.ok(new Date(hs.helper.blocked_until)>new Date());assert.equal(hs.inbox.length,1);
+assert.equal((await api('/api/help/availability',bt,{latitude:28.61,longitude:77.20,available:true})).status,403);
+assert.equal((await api('/api/help/admin',at,null,'GET')).status,403);
+console.log('PASS: signup, admin approval, location availability, one-time demo credit, booking, duplicate prevention, acceptance, completion authorization, payout, automatic refund, rejection limit, block, inbox and admin authorization.');
+fs.writeFileSync('.local/test-accounts.json',JSON.stringify({requester:{username:a.data.user.username,password},helper:{username:b.data.user.username,password}},null,2));

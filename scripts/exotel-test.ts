@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { exotelSend, normalizePhone } from '../server/exotel';
+assert.equal(normalizePhone('9000000000'),'+919000000000');
+process.env.EXOTEL_ENABLED='true';process.env.EXOTEL_API_KEY='test-key';process.env.EXOTEL_API_TOKEN='test-token';process.env.EXOTEL_ACCOUNT_SID='test';process.env.EXOTEL_BASE_URL='https://api.exotel.com';
+process.env.EXOTEL_CALLER_ID='01100000000';process.env.EXOTEL_FLOW_URL='https://my.exotel.com/test/exoml/start_voice/1';
+let requests=0;
+globalThis.fetch=async (url,options)=>{requests++;assert.ok(String(url).endsWith('/Calls/connect'));const body=new URLSearchParams(String(options?.body));assert.equal(body.get('From'),'+919000000000');assert.equal(body.get('CallerId'),'01100000000');assert.ok(body.get('Url'));assert.equal(body.has('To'),false);assert.equal(JSON.parse(body.get('CustomField')!).message,'This is a test.');return new Response(JSON.stringify({Call:{Sid:'test-call',Status:'queued'}}),{status:200});};
+assert.equal((await exotelSend('call','9000000000','This is a test.')).sid,'test-call');assert.equal(requests,1);
+globalThis.fetch=async()=>new Response(JSON.stringify({RestException:{Code:34010}}),{status:401});assert.equal((await exotelSend('call','9000000000','test')).status,'failed');
+delete process.env.EXOTEL_FLOW_URL;assert.equal((await exotelSend('call','9000000000','test')).status,'unavailable');
+process.env.EXOTEL_ENABLED='false';assert.equal((await exotelSend('sms','9000000000','test')).status,'unavailable');
+console.log('PASS: Indian phone normalization, Exotel voice form, flow metadata, provider SID, auth failure, missing flow, disabled delivery. No real messages sent.');

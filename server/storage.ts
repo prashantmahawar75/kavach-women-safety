@@ -1,6 +1,7 @@
 import { users, reports, unsafeZones, type User, type InsertUser, type Report, type InsertReport, type UnsafeZone, type InsertUnsafeZone } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, sql } from "drizzle-orm";
+import { distanceMeters, reportRisk } from './safety';
 
 export interface IStorage {
   // User operations
@@ -14,7 +15,7 @@ export interface IStorage {
 
   // Report operations
   createReport(report: InsertReport): Promise<Report>;
-  getAllReports(): Promise<(Report & { user?: User })[]>;
+  getAllReports(): Promise<(Report & { user?: Omit<User, 'password'> })[]>;
   getUserReports(userId: string): Promise<Report[]>;
   getReport(id: string): Promise<Report | undefined>;
   deleteReport(id: string): Promise<void>;
@@ -25,7 +26,7 @@ export interface IStorage {
   getAllUnsafeZones(): Promise<UnsafeZone[]>;
   updateZoneReportCount(zoneId: string, count: number): Promise<void>;
   deleteUnsafeZone(id: string): Promise<void>;
-  getZonesWithReportCounts(): Promise<UnsafeZone[]>;
+  getZonesWithReportCounts(): Promise<(UnsafeZone & { safetyRating: number; riskScore: number })[]>;
   createOrUpdateZone(data: { name: string; latitude: string; longitude: string; radius?: number }): Promise<UnsafeZone>;
 }
 
@@ -89,7 +90,7 @@ export class DatabaseStorage implements IStorage {
     return report;
   }
 
-  async getAllReports(): Promise<(Report & { user?: User })[]> {
+  async getAllReports(): Promise<(Report & { user?: Omit<User, 'password'> })[]> {
     const result = await db
       .select({
         report: reports,
@@ -99,10 +100,10 @@ export class DatabaseStorage implements IStorage {
       .leftJoin(users, eq(reports.userId, users.id))
       .orderBy(desc(reports.createdAt));
 
-    return result.map(row => ({
-      ...row.report,
-      user: row.user || undefined,
-    }));
+    return result.map(row => {
+      const { password, ...safeUser } = row.user || { password: undefined };
+      return { ...row.report, user: row.user ? safeUser as Omit<User, 'password'> : undefined };
+    });
   }
 
   async getUserReports(userId: string): Promise<Report[]> {
@@ -134,9 +135,8 @@ export class DatabaseStorage implements IStorage {
 
   async updateZoneReportCount(zoneId: string, count: number): Promise<void> {
     let riskLevel = 'low';
-    if (count >= 15) riskLevel = 'high';
-    else if (count >= 6) riskLevel = 'medium';
-    else if (count >= 4) riskLevel = 'low';
+    if (count >= 6) riskLevel = 'high';
+    else if (count >= 3) riskLevel = 'medium';
 
     await db.update(unsafeZones)
       .set({ 
@@ -156,13 +156,7 @@ export class DatabaseStorage implements IStorage {
     const existingZones = await db.select().from(unsafeZones);
     
     for (const zone of existingZones) {
-      const latDiff = Math.abs(Number(zone.latitude) - Number(data.latitude));
-      const lngDiff = Math.abs(Number(zone.longitude) - Number(data.longitude));
-      
-      // If within 0.005 degrees (~500m), update existing zone
-      if (latDiff < 0.005 && lngDiff < 0.005) {
-        const newCount = (zone.reportCount || 0) + 1;
-        await this.updateZoneReportCount(zone.id, newCount);
+      if (distanceMeters(Number(zone.latitude), Number(zone.longitude), Number(data.latitude), Number(data.longitude)) <= Math.max(zone.radius || 100, data.radius || 100)) {
         return zone;
       }
     }
@@ -173,33 +167,25 @@ export class DatabaseStorage implements IStorage {
       latitude: data.latitude,
       longitude: data.longitude,
       radius: data.radius || 100,
-      reportCount: 1,
+      reportCount: 0,
       riskLevel: 'low'
     });
     
     return newZone;
   }
 
-  async getZonesWithReportCounts(): Promise<UnsafeZone[]> {
-    // Get zones with updated report counts based on actual approved reports within radius
+  async getZonesWithReportCounts(): Promise<(UnsafeZone & { safetyRating: number; riskScore: number })[]> {
     const zones = await db.select().from(unsafeZones);
-    
-    for (const zone of zones) {
-      // Count approved reports within zone radius
-      const reportsInZone = await db
-        .select({ count: sql`count(*)`.as('count') })
-        .from(reports)
-        .where(sql`
-          ${reports.status} = 'approved' AND
-          ABS(CAST(${reports.latitude} AS DECIMAL) - CAST(${zone.latitude} AS DECIMAL)) < 0.01 
-          AND ABS(CAST(${reports.longitude} AS DECIMAL) - CAST(${zone.longitude} AS DECIMAL)) < 0.01
-        `);
-      
-      const count = Number(reportsInZone[0]?.count || 0);
-      await this.updateZoneReportCount(zone.id, count);
-    }
-    
-    return await this.getAllUnsafeZones();
+    const approved = await db.select().from(reports).where(eq(reports.status, 'approved'));
+    return zones.map(zone => {
+      const nearby = approved.filter(report => report.latitude && report.longitude &&
+        distanceMeters(Number(zone.latitude), Number(zone.longitude), Number(report.latitude), Number(report.longitude)) <= (zone.radius || 100));
+      const riskScore = Math.round(nearby.reduce((sum, report) => sum + reportRisk(report), 0) * 10) / 10;
+      const reportCount = nearby.length;
+      const riskLevel = riskScore >= 12 ? 'high' : riskScore >= 5 ? 'medium' : 'low';
+      const safetyRating = Math.max(1, Math.min(5, Math.round((5 - riskScore / 5) * 10) / 10));
+      return { ...zone, reportCount, riskLevel, riskScore, safetyRating };
+    });
   }
 }
 

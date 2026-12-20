@@ -114,10 +114,10 @@ export default function Map({
               let color = '#22c55e'; // green
               let fillColor = '#22c55e';
               
-              if (zone.reportCount >= 15) {
+              if (zone.riskLevel === 'high') {
                 color = '#ef4444'; // red
                 fillColor = '#ef4444';
-              } else if (zone.reportCount >= 6) {
+              } else if (zone.riskLevel === 'medium') {
                 color = '#f97316'; // orange
                 fillColor = '#f97316';
               } else if (zone.reportCount >= 4) {
@@ -222,19 +222,19 @@ export default function Map({
       <div className="flex flex-wrap gap-4 mb-4 p-4 bg-gray-50 rounded-lg">
         <div className="flex items-center">
           <div className="w-4 h-4 bg-green-500 rounded-full mr-2"></div>
-          <span className="text-sm">Safe Zone</span>
+          <span className="text-sm">Lower reported risk</span>
         </div>
         <div className="flex items-center">
           <div className="w-4 h-4 bg-yellow-500 rounded-full mr-2"></div>
-          <span className="text-sm">Caution (4-5 reports)</span>
+          <span className="text-sm">Caution</span>
         </div>
         <div className="flex items-center">
           <div className="w-4 h-4 bg-orange-500 rounded-full mr-2"></div>
-          <span className="text-sm">Warning (6-15 reports)</span>
+          <span className="text-sm">Medium risk</span>
         </div>
         <div className="flex items-center">
           <div className="w-4 h-4 bg-red-500 rounded-full mr-2"></div>
-          <span className="text-sm">Danger (15+ reports)</span>
+          <span className="text-sm">High risk</span>
         </div>
       </div>
 
