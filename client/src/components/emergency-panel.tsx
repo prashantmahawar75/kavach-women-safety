@@ -37,8 +37,7 @@ export default function EmergencyPanel({ helperOnly = false }: { helperOnly?: bo
   async function accept(id: string) {
     setBusy(true); setError("");
     try {
-      await mutation.mutateAsync({ url: "/api/emergencies/" + id + "/accept", body: { shareConsent: false } });
-      if (tracking.helper?.location_consent) await tracking.start("sos", id);
+      await mutation.mutateAsync({ url: "/api/emergencies/" + id + "/accept", body: { shareConsent: !!tracking.helper?.location_consent } });
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -62,13 +61,13 @@ export default function EmergencyPanel({ helperOnly = false }: { helperOnly?: bo
       return <div key={e.id} className="space-y-3 rounded-xl border border-red-100 p-4">
         <div className="flex items-center gap-2 text-red-800"><Radio className="h-4 w-4"/><strong>{e.status === "accepted" ? (e.user_id === user?.id ? (e.helper_name || "A helper") + " accepted" : "You accepted this SOS") : "SOS is active"}</strong></div>
         {session && <LiveTracking session={session}/>}
-        {e.nearby?.map((h:any)=><p className="text-sm" key={h.helper_id}>{h.name || "Approved helper"} · {(h.distance_meters/1000).toFixed(2)} km away · {h.status}</p>)}
+        {e.nearby?.map((h:any)=><p className="text-sm" key={h.helper_id}>{h.name || "Approved helper"} · {(h.distance_meters/1000).toFixed(2)} km at dispatch · {h.eta_minutes ? h.eta_minutes + " min road ETA" : "Route ETA unavailable"} · {h.status}</p>)}
         {e.status === "searching" && !e.nearby?.length && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No available helper found within 5 km. Your SOS remains active. For immediate emergency assistance, call 112.</p>}
         {e.user_id === user?.id && <Button variant="outline" disabled={mutation.isPending} onClick={()=>mutation.mutate({url:"/api/emergencies/"+e.id+"/close",body:{}})}>Close emergency</Button>}
       </div>;
     })}
     {tracking.helper?.approved && data?.offers?.map((o:any)=><div key={o.event_id} className="rounded-xl border border-teal-200 bg-teal-50 p-4">
-      <p className="mb-3 text-sm font-medium">SOS request · {(o.distance_meters/1000).toFixed(2)} km away</p>
+      <p className="mb-3 text-sm font-medium">SOS request · {(o.distance_meters/1000).toFixed(2)} km away · {o.eta_minutes ? o.eta_minutes + " min road ETA" : "Route ETA unavailable"}</p>
       <Button disabled={busy || mutation.isPending} onClick={()=>accept(o.event_id)}>{tracking.helper?.location_consent ? "Accept & share live location" : "Accept request"}</Button>
     </div>)}
     {helperOnly && !data?.offers?.length && !data?.events?.some((e:any)=>e.helper_id===user?.id&&e.status==="accepted") && <p className="text-sm text-slate-500">No active SOS offers.</p>}

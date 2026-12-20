@@ -15,6 +15,7 @@ import LiveTracking from "@/components/live-tracking";
 type Booking = {
   id: string; user_id: string; helper_id: string | null; helper_name?: string;
   status: string; latitude: number; longitude: number; note: string; created_at: string;
+  offered_distance_meters?: number | null; offered_eta_minutes?: number | null;
   notification_status?: { sms?: {status: string}; call?: {status: string} };
 };
 type HelpState = {
@@ -22,7 +23,7 @@ type HelpState = {
   entries: {id: string; amount: number; kind: string; created_at: string}[];
   helper: null | {approved: boolean; available: boolean; location_consent?: boolean; blocked_until?: string; reject_count: number};
   bookings: Booking[];
-  offers: {id: string; note: string; expires_at: string}[];
+  offers: {id: string; note: string; expires_at: string; distance_meters?: number | null; eta_minutes?: number | null}[];
   inbox: {id: string; message: string}[];
 };
 const money = (n: number) => new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n/100);
@@ -60,7 +61,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
   const [selected,setSelected] = useState<SelectedLocation|null>(null);
   const [email,setEmail] = useState("");
   const [note,setNote] = useState("");
-  const [share,setShare] = useState(true);
+  const [share,setShare] = useState(false);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const {data,isLoading,error:loadError} = useQuery<HelpState>({queryKey:["/api/help"],refetchInterval:4000});
@@ -71,7 +72,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
     setBusy(true);setError("");
     try {
       const point = selected?.source === "manual" ? selected : await currentLocation();
-      await action.mutateAsync({path:"/api/help/book",body:{latitude:point.latitude,longitude:point.longitude,note,...(share && point.source === "gps" ? {livePoint:point} : {})}});
+      await action.mutateAsync({path:"/api/help/book",body:{latitude:point.latitude,longitude:point.longitude,note,...(point.source === "gps" ? {point,...(share ? {livePoint:point} : {})} : {})}});
     } catch(e) { setError((e as Error).message); }
     finally {setBusy(false);}
   }
@@ -107,6 +108,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
             <p className="mt-2 text-sm text-slate-600">Available approved helpers within 5 km receive your request.</p>
             {active ? <div className="mt-5 space-y-4 rounded-xl border border-teal-200 bg-teal-50 p-4">
               <strong>{active.status==="searching"?"Finding your helper…":(active.helper_name||"Your helper")+" accepted"}</strong>
+              {active.status==="searching" && active.offered_distance_meters != null && <p className="text-sm text-slate-600">Helper offer sent · {(active.offered_distance_meters/1000).toFixed(2)} km away · {active.offered_eta_minutes ? active.offered_eta_minutes+" min road ETA" : "Route ETA unavailable"}</p>}
               {trackingCard(active)}
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" disabled={action.isPending} onClick={()=>action.mutate({path:"/api/help/bookings/"+active.id+"/cancel"})}>Cancel & refund</Button>
@@ -142,10 +144,9 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
                 {data.helper.available&&location.error&&<p className="text-xs text-amber-800">{location.error}</p>}
               </div>}
             {data.helper?.approved && <div className="mt-6 border-t pt-5"><EmergencyPanel helperOnly/></div>}
-            {data.offers.map(o=><div key={o.id} className="mt-5 rounded-xl border-2 border-teal-600 p-4"><strong>Someone nearby needs help</strong><p className="my-2 text-sm">{o.note||"No additional details"}</p><p className="text-xs"><Clock3 className="mr-1 inline h-3 w-3"/>Expires {new Date(o.expires_at).toLocaleTimeString()}</p><div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy||action.isPending} onClick={async()=>{
+            {data.offers.map(o=><div key={o.id} className="mt-5 rounded-xl border-2 border-teal-600 p-4"><strong>Someone nearby needs help</strong><p className="my-2 text-sm">{o.note||"No additional details"}</p>{o.distance_meters != null && <p className="my-2 text-sm">{(o.distance_meters/1000).toFixed(2)} km away · {o.eta_minutes ? o.eta_minutes+" min road ETA" : "Route ETA unavailable"}</p>}<p className="text-xs"><Clock3 className="mr-1 inline h-3 w-3"/>Expires {new Date(o.expires_at).toLocaleTimeString()}</p><div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy||action.isPending} onClick={async()=>{
               setBusy(true);setError("");try{
-                const result = await action.mutateAsync({path:"/api/help/offers/"+o.id+"/accept"});
-                if (tracking.helper?.location_consent) await tracking.start("booking", result.bookingId);
+                await action.mutateAsync({path:"/api/help/offers/"+o.id+"/accept",body:{shareConsent:!!tracking.helper?.location_consent}});
               }catch(e){setError((e as Error).message);}finally{setBusy(false);}
             }}>{tracking.helper?.location_consent?"Accept & share live location":"Accept"}</Button><Button variant="outline" disabled={action.isPending} onClick={()=>action.mutate({path:"/api/help/offers/"+o.id+"/reject"})}>Reject</Button></div></div>)}
             {data.bookings.filter(b=>b.helper_id===user?.id&&b.status==="accepted").map(b=><div key={b.id} className="mt-5 space-y-3 rounded-xl bg-teal-50 p-4"><strong>Accepted request</strong><p className="text-sm">{b.note}</p>{trackingCard(b)}<p className="text-xs">SMS: {b.notification_status?.sms?.status||"pending"} · Call: {b.notification_status?.call?.status||"pending"}</p><p className="text-xs">The requester confirms completion to release your earning.</p></div>)}

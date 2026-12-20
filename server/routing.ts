@@ -1,4 +1,21 @@
 import { distanceMeters } from './safety';
+export type Position = {latitude:number;longitude:number};
+export const helperSearchRadius = 5000;
+
+export function searchBounds(point: Position) {
+ const latRange = helperSearchRadius / 111000;
+ const lngRange = helperSearchRadius / (111000 * Math.max(.01, Math.cos(point.latitude * Math.PI / 180)));
+ return [point.latitude-latRange, point.latitude+latRange, point.longitude-lngRange, point.longitude+lngRange];
+}
+
+export async function rankHelpers<T extends Position>(helpers: T[], target: Position) {
+ const nearby = helpers.map(helper => ({
+  ...helper, distance: distanceMeters(helper.latitude,helper.longitude,target.latitude,target.longitude),
+ })).filter(helper => helper.distance <= helperSearchRadius).sort((a,b)=>a.distance-b.distance).slice(0,5);
+ const ranked = await Promise.all(nearby.map(async helper => ({...helper, route: await routeEstimate(helper,target)})));
+ return ranked.sort((a,b)=>(a.route.etaMinutes??Infinity)-(b.route.etaMinutes??Infinity)||a.distance-b.distance);
+}
+
 export async function routeEstimate(from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}) {
  const distance=Math.round(distanceMeters(from.latitude,from.longitude,to.latitude,to.longitude));
  const result={distanceMeters:distance,etaMinutes:null as number|null,etaSource:'unavailable'};

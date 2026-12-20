@@ -5,7 +5,7 @@ import type { Express, RequestHandler } from 'express';
 import { pool } from './db';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { distanceMeters } from './safety';
+import { rankHelpers, searchBounds } from './routing';
 import { gpsPoint } from './tracking';
 
 const location = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) });
@@ -22,15 +22,24 @@ async function credit(c: PoolClient, user: string, amount: number, kind: string,
   if (!result.rowCount) fail('Insufficient wallet balance');
 }
 async function dispatch(c: PoolClient, booking: any) {
-  const candidates = await c.query(`SELECT h.* FROM helpers h WHERE h.approved AND h.available AND h.user_id<>$1 AND (h.blocked_until IS NULL OR h.blocked_until<=now()) AND h.updated_at>now()-interval '2 minutes' AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.booking_id=$2 AND o.helper_id=h.user_id) AND NOT EXISTS(SELECT 1 FROM help_bookings b WHERE b.helper_id=h.user_id AND b.status='accepted') AND NOT EXISTS(SELECT 1 FROM emergency_events e WHERE e.helper_id=h.user_id AND e.status='accepted') AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.helper_id=h.user_id AND o.status='pending' AND o.expires_at>now()) FOR UPDATE`, [booking.user_id,booking.id]);
-  const nearest = candidates.rows.map(h=>({...h,distance:distanceMeters(+booking.latitude,+booking.longitude,+h.latitude,+h.longitude)})).filter(h=>h.distance<=5000).sort((a,b)=>a.distance-b.distance)[0];
+  const target = {latitude:booking.latitude,longitude:booking.longitude};
+  const candidates = await c.query(`SELECT h.* FROM helpers h WHERE h.approved AND h.available AND h.location_consent
+    AND h.user_id<>$1 AND (h.blocked_until IS NULL OR h.blocked_until<=now()) AND h.location_captured_at>now()-interval '2 minutes'
+    AND h.latitude BETWEEN $3 AND $4 AND h.longitude BETWEEN $5 AND $6
+    AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.booking_id=$2 AND o.helper_id=h.user_id)
+    AND NOT EXISTS(SELECT 1 FROM help_bookings b WHERE b.helper_id=h.user_id AND b.status='accepted')
+    AND NOT EXISTS(SELECT 1 FROM emergency_events e WHERE e.helper_id=h.user_id AND e.status='accepted')
+    AND NOT EXISTS(SELECT 1 FROM help_offers o WHERE o.helper_id=h.user_id AND o.status='pending' AND o.expires_at>now())`,
+    [booking.user_id,booking.id,...searchBounds(target)]);
+  const nearest = (await rankHelpers<{user_id:string;latitude:number;longitude:number}>(candidates.rows,target))[0];
   if (!nearest) {
     await c.query("UPDATE help_bookings SET status='unmatched' WHERE id=$1", [booking.id]);
     await credit(c,booking.user_id,8900,'refund',`refund:${booking.id}`);
     await c.query("DELETE FROM live_locations WHERE kind='booking' AND session_id=$1",[booking.id]);
     return;
   }
-  await c.query("INSERT INTO help_offers(booking_id,helper_id,expires_at) VALUES($1,$2,now()+interval '45 seconds')",[booking.id,nearest.user_id]);
+  await c.query("INSERT INTO help_offers(booking_id,helper_id,expires_at,distance_meters,eta_minutes) VALUES($1,$2,now()+interval '45 seconds',$3,$4)",[booking.id,nearest.user_id,Math.round(nearest.distance),nearest.route.etaMinutes]);
+  await c.query('INSERT INTO help_inbox(user_id,message) VALUES($1,$2)',[nearest.user_id,'A nearby person has requested community help. Open Kavach to review the offer.']);
 }
 async function expire(c: PoolClient) {
   const expired = await c.query("UPDATE help_offers SET status='expired' WHERE status='pending' AND expires_at<=now() RETURNING booking_id");
@@ -47,8 +56,13 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     CREATE TABLE IF NOT EXISTS help_bookings(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id varchar REFERENCES users(id),helper_id varchar REFERENCES users(id),latitude double precision NOT NULL,longitude double precision NOT NULL,note text NOT NULL DEFAULT '',status text NOT NULL DEFAULT 'searching',created_at timestamptz DEFAULT now(),completed_at timestamptz);
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_booking ON help_bookings(user_id) WHERE status IN ('searching','accepted');
     ALTER TABLE help_bookings ADD COLUMN IF NOT EXISTS notification_status jsonb;
+    ALTER TABLE help_bookings ADD COLUMN IF NOT EXISTS initial_source text NOT NULL DEFAULT 'manual';
+    ALTER TABLE help_bookings ADD COLUMN IF NOT EXISTS location_accuracy double precision;
+    ALTER TABLE help_bookings ADD COLUMN IF NOT EXISTS location_captured_at timestamptz;
     CREATE TABLE IF NOT EXISTS help_delivery_jobs(booking_id uuid PRIMARY KEY REFERENCES help_bookings(id),status text NOT NULL DEFAULT 'pending');
     CREATE TABLE IF NOT EXISTS help_offers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),booking_id uuid REFERENCES help_bookings(id),helper_id varchar REFERENCES users(id),status text DEFAULT 'pending',expires_at timestamptz NOT NULL,UNIQUE(booking_id,helper_id));
+    ALTER TABLE help_offers ADD COLUMN IF NOT EXISTS distance_meters integer;
+    ALTER TABLE help_offers ADD COLUMN IF NOT EXISTS eta_minutes integer;
     CREATE TABLE IF NOT EXISTS help_inbox(id bigserial PRIMARY KEY,user_id varchar REFERENCES users(id),message text NOT NULL,created_at timestamptz DEFAULT now());
     ALTER TABLE help_inbox ADD COLUMN IF NOT EXISTS email_status text NOT NULL DEFAULT 'pending';
     CREATE INDEX IF NOT EXISTS help_offer_status ON help_offers(status,expires_at);
@@ -90,11 +104,14 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
       await c.query('SELECT balance FROM wallets WHERE user_id=$1',[id]),
       await c.query('SELECT * FROM wallet_entries WHERE user_id=$1 ORDER BY id DESC LIMIT 30',[id]),
       await c.query('SELECT * FROM helpers WHERE user_id=$1',[id]),
-      await c.query(`SELECT b.*,u.full_name AS helper_name,h.latitude AS helper_latitude,h.longitude AS helper_longitude,h.updated_at AS helper_updated_at FROM help_bookings b LEFT JOIN users u ON u.id=b.helper_id LEFT JOIN helpers h ON h.user_id=b.helper_id WHERE b.user_id=$1 OR b.helper_id=$1 ORDER BY b.created_at DESC LIMIT 20`,[id]),
-      await c.query(`SELECT o.id,o.expires_at,b.note FROM help_offers o JOIN help_bookings b ON b.id=o.booking_id WHERE o.helper_id=$1 AND o.status='pending' AND b.status='searching'`,[id]),
+      await c.query(`SELECT b.*,u.full_name AS helper_name,o.distance_meters AS offered_distance_meters,o.eta_minutes AS offered_eta_minutes
+        FROM help_bookings b LEFT JOIN users u ON u.id=b.helper_id
+        LEFT JOIN help_offers o ON o.booking_id=b.id AND o.status IN ('pending','accepted')
+        WHERE b.user_id=$1 OR b.helper_id=$1 ORDER BY b.created_at DESC LIMIT 20`,[id]),
+      await c.query(`SELECT o.id,o.expires_at,o.distance_meters,o.eta_minutes,b.note FROM help_offers o JOIN help_bookings b ON b.id=o.booking_id WHERE o.helper_id=$1 AND o.status='pending' AND b.status='searching'`,[id]),
       await c.query('SELECT * FROM help_inbox WHERE user_id=$1 ORDER BY id DESC LIMIT 10',[id]),
     ];
-    return {balance:wallet.rows[0]?.balance||0,entries:entries.rows,helper:helper.rows[0]||null,bookings:bookings.rows.map(row=>{const {helper_latitude,helper_longitude,helper_updated_at,...b}=row;return b;}),offers:offers.rows,inbox:inbox.rows,demo:process.env.LOCAL_DEMO==='true'&&process.env.NODE_ENV!=='production'};
+    return {balance:wallet.rows[0]?.balance||0,entries:entries.rows,helper:helper.rows[0]||null,bookings:bookings.rows,offers:offers.rows,inbox:inbox.rows,demo:process.env.LOCAL_DEMO==='true'&&process.env.NODE_ENV!=='production'};
   }));
   app.post('/api/help/demo-credit',authenticate,route(async(req,c)=>{
     if(process.env.LOCAL_DEMO!=='true'||process.env.NODE_ENV==='production') fail('Live payments are not configured',503);
@@ -104,25 +121,18 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     const {email}=z.object({email:z.string().email().max(254)}).parse(req.body);
     await c.query('INSERT INTO helpers(user_id,email) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET email=$2',[req.user.id,email]); return {message:'Application sent for admin approval'};
   }));
-  app.post('/api/help/availability',authenticate,route(async(req,c)=>{
-    const data=z.union([location.extend({available:z.boolean()}),z.object({available:z.literal(false)})]).parse(req.body);
-    const helper=(await c.query('SELECT * FROM helpers WHERE user_id=$1 FOR UPDATE',[req.user.id])).rows[0];
-    if(!helper?.approved) fail('Admin approval is required',403);
-    if(data.available&&helper.blocked_until&&new Date(helper.blocked_until)>new Date()) fail('Your helper account is blocked for 24 hours',403);
-    if(!data.available){await c.query('UPDATE helpers SET available=false,location_consent=false WHERE user_id=$1',[req.user.id]);return {message:'You are offline'};}
-    if(!('latitude' in data))fail('Location required');
-    if(!('latitude' in data))return;
-    await c.query('UPDATE helpers SET available=$2,latitude=$3,longitude=$4,updated_at=now() WHERE user_id=$1',[req.user.id,data.available,data.latitude,data.longitude]); return {message:data.available?'You are available nearby':'You are offline'};
-  }));
   app.post('/api/help/book',authenticate,route(async(req,c)=>{
-    const data=location.extend({note:z.string().max(500).default(''),livePoint:gpsPoint.optional()}).parse(req.body);
+    const data=location.extend({note:z.string().max(500).default(''),point:gpsPoint.optional(),livePoint:gpsPoint.optional()}).parse(req.body);
+    const initial=data.point || data.livePoint;
+    if(initial && (initial.latitude!==data.latitude || initial.longitude!==data.longitude)) fail('GPS fix must match the request location');
     if((await c.query("SELECT id FROM help_bookings WHERE user_id=$1 AND status IN ('searching','accepted')",[req.user.id])).rowCount) fail('You already have an active booking',409);
-    const booking=(await c.query('INSERT INTO help_bookings(user_id,latitude,longitude,note) VALUES($1,$2,$3,$4) RETURNING *',[req.user.id,data.latitude,data.longitude,data.note])).rows[0];
+    const booking=(await c.query('INSERT INTO help_bookings(user_id,latitude,longitude,note,initial_source,location_accuracy,location_captured_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[req.user.id,data.latitude,data.longitude,data.note,initial?'gps':'manual',initial?.accuracy??null,initial?.capturedAt??null])).rows[0];
     if(data.livePoint){const p=data.livePoint;await c.query("INSERT INTO live_locations(kind,session_id,user_id,sharing,latitude,longitude,accuracy,captured_at,received_at) VALUES ('booking',$1,$2,true,$3,$4,$5,$6,now())",[booking.id,req.user.id,p.latitude,p.longitude,p.accuracy,p.capturedAt]);}
     await credit(c,req.user.id,-8900,'booking',`booking:${booking.id}`); await dispatch(c,booking); return {message:'Booking processed. Check the status below.'};
   }));
   app.post('/api/help/offers/:id/:action',authenticate,route(async(req,c)=>{
     const action=z.enum(['accept','reject']).parse(req.params.action);
+    const {shareConsent}=z.object({shareConsent:z.boolean().default(false)}).parse(req.body);
     const offer=(await c.query("SELECT * FROM help_offers WHERE id=$1 AND helper_id=$2 AND status='pending' AND expires_at>now() FOR UPDATE",[z.string().uuid().parse(req.params.id),req.user.id])).rows[0];
     if(!offer) fail('Offer expired or already handled',409);
     const b=(await c.query("SELECT * FROM help_bookings WHERE id=$1 AND status='searching' FOR UPDATE",[offer.booking_id])).rows[0];
@@ -130,9 +140,10 @@ export async function registerHelpRoutes(app: Express, authenticate: RequestHand
     await c.query('UPDATE help_offers SET status=$2 WHERE id=$1',[offer.id,action==='accept'?'accepted':'rejected']);
     if(action==='accept') {
       if((await c.query("SELECT 1 FROM emergency_events WHERE helper_id=$1 AND status='accepted' UNION ALL SELECT 1 FROM help_bookings WHERE helper_id=$1 AND status='accepted'",[req.user.id])).rowCount) fail('You already have an assignment',409);
-      const approved=(await c.query("SELECT 1 FROM helpers WHERE user_id=$1 AND approved AND available AND updated_at>now()-interval '2 minutes' AND (blocked_until IS NULL OR blocked_until<=now())",[req.user.id])).rowCount;
-      if(!approved)fail('Your availability or location expired',409);
+      const helper=(await c.query("SELECT * FROM helpers WHERE user_id=$1 AND approved AND available AND location_consent AND location_captured_at>now()-interval '2 minutes' AND (blocked_until IS NULL OR blocked_until<=now())",[req.user.id])).rows[0];
+      if(!helper)fail('Your availability or location expired',409);
       await c.query("UPDATE help_bookings SET status='accepted',helper_id=$2 WHERE id=$1",[b.id,req.user.id]);
+      if(shareConsent) await c.query("INSERT INTO live_locations(kind,session_id,user_id,sharing,latitude,longitude,accuracy,captured_at,received_at) VALUES ('booking',$1,$2,true,$3,$4,$5,$6,now())",[b.id,req.user.id,helper.latitude,helper.longitude,helper.location_accuracy,helper.location_captured_at]);
       await c.query('INSERT INTO help_delivery_jobs(booking_id) VALUES($1) ON CONFLICT DO NOTHING',[b.id]);
     } else {
       const h=(await c.query(`UPDATE helpers SET reject_count=CASE WHEN reject_day=(now() AT TIME ZONE 'Asia/Kolkata')::date THEN reject_count+1 ELSE 1 END,reject_day=(now() AT TIME ZONE 'Asia/Kolkata')::date WHERE user_id=$1 RETURNING *`,[req.user.id])).rows[0];

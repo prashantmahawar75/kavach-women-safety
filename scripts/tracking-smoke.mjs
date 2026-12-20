@@ -42,8 +42,10 @@ await api('/api/emergencies/helper-location',ht,{...gps(),available:true,shareCo
 assert.equal((await api('/api/help/book',rt,{latitude:20.2,longitude:78.8,livePoint:gps(),note:'Local live tracking test'})).status,200);
 const offers=(await api('/api/help',ht,null,'GET')).data.offers;
 assert.equal(offers.length,1);
-assert.equal((await api('/api/help/offers/'+offers[0].id+'/accept',ht,{})).status,200);
+assert.equal((await api('/api/help/offers/'+offers[0].id+'/accept',ht,{shareConsent:true})).status,200);
 list=await api('/api/tracking',ht,null,'GET');id=list.data.find(s=>s.kind==='booking').id;
+assert.equal(list.data.find(s=>s.id===id).sharing,true);
+assert.equal(list.data.find(s=>s.id===id).initial.source,'gps');
 assert.equal((await api('/api/tracking/booking/'+id,ht,{action:'start',point:gps(20.203)})).status,200);
 assert.equal((await api('/api/tracking/booking/'+id,rt,{action:'update',point:gps(20.204)})).status,200);
 assert.equal((await api('/api/tracking',ht,null,'GET')).data.find(s=>s.id===id).peer.latitude,20.204);

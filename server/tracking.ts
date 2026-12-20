@@ -40,7 +40,7 @@ export async function registerTrackingRoutes(app: Express, authenticate: Request
           SELECT 'sos' AS kind,id,user_id,helper_id,status,latitude,longitude,initial_source AS source
           FROM emergency_events WHERE status IN ('searching','accepted') AND (user_id=$1 OR helper_id=$1)
           UNION ALL
-          SELECT 'booking',id,user_id,helper_id,status,latitude,longitude,'manual'
+          SELECT 'booking',id,user_id,helper_id,status,latitude,longitude,initial_source
           FROM help_bookings WHERE status IN ('searching','accepted') AND (user_id=$1 OR helper_id=$1)
         )
         SELECT s.*,self.sharing AS self_sharing,self.latitude AS self_lat,self.longitude AS self_lng,
@@ -59,7 +59,7 @@ export async function registerTrackingRoutes(app: Express, authenticate: Request
         self: row.self_sharing && row.self_time && Date.now() - new Date(row.self_time).getTime() < 120000
           ? { latitude: row.self_lat, longitude: row.self_lng, accuracy: row.self_accuracy, capturedAt: row.self_time } : null,
         peer: row.peer_time ? { latitude: row.peer_lat, longitude: row.peer_lng, accuracy: row.peer_accuracy, capturedAt: row.peer_time } : null,
-        route: row.peer_time && row.self_time && row.self_sharing && Date.now() - new Date(row.self_time).getTime() < 120000 ? await routeEstimate({latitude:row.self_lat,longitude:row.self_lng},{latitude:row.peer_lat,longitude:row.peer_lng}) : undefined,
+        route: await liveRoute(row,id),
       }))));
     } catch (error) {
       console.error("Tracking read failed", error instanceof Error ? error.message : "");
@@ -116,4 +116,17 @@ export async function registerTrackingRoutes(app: Express, authenticate: Request
       res.status(500).json({ message: "Unable to update live location." });
     } finally { c.release(); }
   });
+}
+
+async function liveRoute(row: any, userId: string) {
+  const self = row.self_sharing && row.self_time && Date.now() - new Date(row.self_time).getTime() < 120000
+    ? {latitude:row.self_lat,longitude:row.self_lng} : null;
+  const peer = row.peer_time ? {latitude:row.peer_lat,longitude:row.peer_lng} : null;
+  const initial = {latitude:row.latitude,longitude:row.longitude};
+  const requester = row.user_id === userId;
+  const helperPosition = requester ? peer : self;
+  const requesterPosition = (requester ? self : peer) || initial;
+  if (row.status === 'accepted' && helperPosition) {
+    return {...await routeEstimate(helperPosition,requesterPosition), destination: (requester ? self : peer) ? 'live' : 'initial'};
+  }
 }

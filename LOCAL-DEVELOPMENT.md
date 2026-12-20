@@ -18,8 +18,8 @@ Admin credentials are in .local/admin.txt. Local smoke-test accounts are in .loc
 ## Implemented behavior
 
 - Helpers apply with an email and require admin approval.
-- Available helper location must be refreshed within 2 minutes. Keep the helper page open; it refreshes location every 45 seconds.
-- Nearest available helper within 5 km gets a 45-second offer. Self matching and busy helper matching are excluded.
+- Available helper location must be refreshed within 2 minutes using a recent GPS fix and explicit sharing consent. Keep Kavach open for location updates.
+- Approved available helpers within 5 km are shortlisted by geospatial distance. When road routing is configured, travel time ranks the shortlist. The first community booking offer lasts 45 seconds. Self matching and busy helper matching are excluded.
 - Booking reserves 8900 paise. Completed help credits 6000 paise to the helper ledger; 2900 paise is the platform share. Only the requester confirms completion.
 - No matching helper and requester cancellation refund the full booking amount exactly once.
 - Three explicit rejections per India calendar day block the helper for 24 hours and create an inbox notification. Expired offers do not count as rejections.
@@ -50,7 +50,7 @@ the base schema first with npm run db:push. Never copy local .env to Render.
 
 Production phone notifications default to disabled. Development uses mock
 notifications. ROUTING_BASE_URL optionally points to an OSRM-compatible
-service. Without it, SOS displays ETA unavailable. Run smoke scripts only
+service. Without it, SOS and community booking display ETA unavailable. Run smoke scripts only
 against local development with mock notifications.
 
 ## Live location

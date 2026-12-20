@@ -14,7 +14,7 @@ export type TrackingSession = {
   sharing: boolean;
   self: SharedPosition | null;
   peer: SharedPosition | null;
-  route?: { etaMinutes: number | null; distanceMeters: number; etaSource: string };
+  route?: { etaMinutes: number | null; distanceMeters: number; etaSource: string; destination?: "live" | "initial" };
 };
 type HelperState = { helper?: { approved: boolean; available: boolean; location_consent?: boolean; location_captured_at?: string } | null };
 type TrackingContext = {

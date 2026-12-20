@@ -34,7 +34,7 @@ export default function LiveTracking({ session }: { session: TrackingSession }) 
     </div>
     {session.peer ? <p className="text-sm text-slate-700" role="status">{peerName} updated at {new Date(session.peer.capturedAt).toLocaleTimeString()} · ±{Math.round(session.peer.accuracy)} m</p> :
       <p className="text-xs text-slate-600">{session.status === "searching" ? "Your location becomes visible to the assigned helper on acceptance." : peerName + " has not shared a recent live location."}</p>}
-    {session.route?.distanceMeters !== undefined && <p className="text-xs text-slate-600">Distance {(session.route.distanceMeters / 1000).toFixed(2)} km{session.route.etaMinutes ? " · ETA " + session.route.etaMinutes + " min (" + session.route.etaSource + ")" : " · Route ETA unavailable"}</p>}
+    {session.route?.distanceMeters !== undefined && <p className="text-xs text-slate-600">Straight-line distance {(session.route.distanceMeters / 1000).toFixed(2)} km{session.route.etaMinutes ? " · ETA " + session.route.etaMinutes + " min (" + session.route.etaSource + ")" : " · Route ETA unavailable"}{session.route.destination==="initial" && " · To the last reported point"}</p>}
     {(error || tracking.error || (session.sharing && location.error)) && <p role="alert" className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{error || tracking.error || location.error}</p>}
     <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" variant={session.sharing ? "outline" : "default"} disabled={busy} onClick={async () => {
