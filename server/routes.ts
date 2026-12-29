@@ -1,11 +1,18 @@
+import { registerTrackingRoutes } from './tracking';
+import { registerEmergencyRoutes } from './emergencies';
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertUserSchema, insertReportSchema, insertUnsafeZoneSchema } from "@shared/schema";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import { z } from "zod";
+import { sendEmergencyAlerts } from "./alerts";
+import { registerHelpRoutes } from './help';
+import { reviewCue } from './safety';
 
-const JWT_SECRET = process.env.JWT_SECRET || "kavach-secret-key-2024";
+const JWT_SECRET: string = process.env.JWT_SECRET || '';
+if (JWT_SECRET.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
 
 // Extend Express Request type
 interface AuthenticatedRequest extends Request {
@@ -44,27 +51,28 @@ const requireAdmin = (req: AuthenticatedRequest, res: Response, next: NextFuncti
 };
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  
+
   // Auth routes
   app.post('/api/auth/login', async (req, res) => {
     try {
       const { username, password } = req.body;
-      
+
       if (!username || !password) {
         return res.status(400).json({ message: 'Username and password required' });
       }
 
-      // Check for hardcoded admin credentials
-      if (username === 'prashant75' && password === 'prashant232323') {
+      // Admin credentials are configured only through server environment variables.
+      if (process.env.ADMIN_USERNAME && username === process.env.ADMIN_USERNAME &&
+          process.env.ADMIN_PASSWORD_HASH && await bcrypt.compare(password, process.env.ADMIN_PASSWORD_HASH)) {
         const token = jwt.sign(
-          { id: 'admin', username: 'prashant75', role: 'admin' },
+          { id: 'admin', username, role: 'admin' },
           JWT_SECRET,
           { expiresIn: '24h' }
         );
-        
+
         return res.json({
           token,
-          user: { id: 'admin', username: 'prashant75', role: 'admin', fullName: 'Admin' }
+          user: { id: 'admin', username, role: 'admin', fullName: 'Admin' }
         });
       }
 
@@ -103,7 +111,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/auth/signup', async (req, res) => {
     try {
       const userData = insertUserSchema.parse(req.body);
-      
+
       // Check if username already exists
       const existingUser = await storage.getUserByUsername(userData.username);
       if (existingUser) {
@@ -112,7 +120,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Hash password
       const hashedPassword = await bcrypt.hash(userData.password, 10);
-      
+
       const user = await storage.createUser({
         ...userData,
         password: hashedPassword,
@@ -146,7 +154,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Return admin user info
         return res.json({
           id: 'admin',
-          username: 'prashant75',
+          username: process.env.ADMIN_USERNAME,
           fullName: 'Admin',
           role: 'admin'
         });
@@ -181,7 +189,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const { fullName, phone, emergencyContact } = req.body;
-      
+
       if (!fullName || !phone || !emergencyContact) {
         console.log('Missing required fields:', { fullName: !!fullName, phone: !!phone, emergencyContact: !!emergencyContact });
         return res.status(400).json({ message: 'All fields are required' });
@@ -212,7 +220,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error) {
       console.error('Update profile error:', error);
-      res.status(500).json({ 
+      res.status(500).json({
         message: 'Internal server error',
         error: error instanceof Error ? error.message : 'Unknown error'
       });
@@ -224,9 +232,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const reportData = insertReportSchema.parse({
         ...req.body,
+        status: 'pending',
         userId: req.user?.id
       });
-      
+
       const report = await storage.createReport(reportData);
       res.status(201).json(report);
     } catch (error) {
@@ -239,7 +248,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       if (req.user?.role === 'admin') {
         const reports = await storage.getAllReports();
-        res.json(reports);
+        res.json(reports.map(report => ({ ...report, reviewCue: reviewCue(report.description, report.incidentType) })));
       } else {
         const reports = await storage.getUserReports(req.user?.id || '');
         res.json(reports);
@@ -263,6 +272,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch('/api/reports/:id/status', authenticateToken, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { status } = req.body;
+      if (!['rejected', 'resolved'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
+      if (!await storage.getReport(req.params.id)) return res.status(404).json({ message: 'Report not found' });
       await storage.updateReportStatus(req.params.id, status);
       res.status(204).send();
     } catch (error) {
@@ -277,6 +288,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!report) {
         return res.status(404).json({ message: 'Report not found' });
       }
+      if (report.status !== 'pending') return res.status(409).json({ message: 'Only pending reports can be approved' });
 
       // Update report status to approved
       const updatedReport = await storage.updateReportStatus(req.params.id, 'approved');
@@ -302,7 +314,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/users', authenticateToken, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const users = await storage.getAllUsers();
-      res.json(users);
+      res.json(users.map(({ password, ...safeUser }) => safeUser));
     } catch (error) {
       console.error('Get users error:', error);
       res.status(500).json({ message: 'Internal server error' });
@@ -351,33 +363,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Emergency endpoint (mock)
-  app.post('/api/emergency', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const { latitude, longitude } = req.body;
-      
-      // Mock emergency services
-      console.log(`🚨 EMERGENCY ALERT for user ${req.user?.username}`);
-      console.log(`📍 Location: ${latitude}, ${longitude}`);
-      console.log(`📞 Calling police...`);
-      console.log(`📱 Notifying emergency contact...`);
-      console.log(`📨 Sending SMS with location...`);
-      
-      res.json({ 
-        success: true, 
-        message: 'Emergency services activated',
-        services: {
-          police: 'contacted',
-          emergencyContact: 'notified',
-          sms: 'sent'
-        }
-      });
-    } catch (error) {
-      console.error('Emergency error:', error);
-      res.status(500).json({ message: 'Emergency service error' });
-    }
-  });
-
+  await registerHelpRoutes(app, authenticateToken, requireAdmin);
+  await registerEmergencyRoutes(app, authenticateToken);
+  await registerTrackingRoutes(app, authenticateToken);
   const httpServer = createServer(app);
   return httpServer;
 }

@@ -38,7 +38,7 @@ Preferred communication style: Simple, everyday language.
 
 ### Authentication & Authorization
 - **User Roles**: Two-tier system (user/admin)
-- **Admin Access**: Hardcoded credentials for admin user (prashant75/prashant232323)
+- **Admin Access**: Configured using ADMIN_USERNAME and ADMIN_PASSWORD_HASH
 - **Token Storage**: localStorage for client-side JWT storage
 - **Protected Routes**: Middleware-based route protection with role verification
 - **Session Security**: HTTP-only approach with token-based authentication

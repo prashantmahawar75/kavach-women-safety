@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/use-auth";
 import Login from "@/pages/login";
+import { TrackingProvider } from "@/hooks/use-tracking";
 import UserDashboard from "@/pages/user-dashboard";
 import AdminDashboard from "@/pages/admin-dashboard";
 import NotFound from "@/pages/not-found";
@@ -29,14 +30,14 @@ function Router() {
         if (!isAuthenticated) {
           return <Login onAuthSuccess={() => window.location.reload()} />;
         }
-        
+
         if (user?.role === 'admin') {
           return <AdminDashboard />;
         }
-        
-        return <UserDashboard />;
+
+        return <TrackingProvider><UserDashboard /></TrackingProvider>;
       }} />
-      
+
       <Route component={NotFound} />
     </Switch>
   );

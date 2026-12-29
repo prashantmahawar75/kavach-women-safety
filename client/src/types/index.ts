@@ -18,6 +18,7 @@ export interface MapZone {
   latitude: string;
   longitude: string;
   reportCount: number;
+  radius?: number;
   riskLevel: 'low' | 'medium' | 'high';
 }
 
