@@ -48,6 +48,7 @@ export default function EmergencyPanel({ helperOnly = false }: { helperOnly?: bo
       <p className="mt-2 text-sm text-slate-600">{helperOnly ? "Review and accept requests from people nearby." : "Request nearby approved helpers and share your live location. For immediate police or medical emergency, call 112."}</p>
     </div>
     {data?.notificationMode === "mock" && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Development mock · Phone alerts are simulated.</p>}
+    {data?.notificationMode === "disabled" && !helperOnly && <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Guardian SMS and calls are currently unavailable. SOS can still request nearby helpers through Kavach.</p>}
     {loadError && <p role="alert">Unable to load emergency status.</p>}
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {!active && !helperOnly && <>

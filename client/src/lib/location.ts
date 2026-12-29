@@ -20,6 +20,7 @@ let pending: Promise<LocatedPoint> | null = null;
 let watch: number | null = null;
 let watchUsers = 0;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
+const positionTimeout = 12000;
 
 function publish(update: Partial<LocationState>) {
   state = { ...state, ...update };
@@ -64,15 +65,23 @@ export function locationError(error: Pick<GeolocationPositionError, "code" | "me
       ? "This site has permission, but your device or browser location provider refused the request. Check Windows Location services and desktop app access, then retry."
       : "The browser refused the location request. Check this site's location access and your device location services.";
   if (error.code === 2) return "Your device could not obtain a position. Check location services and network connectivity, then retry.";
-  return "Location lookup timed out. Try again near a window or with a GPS-enabled phone.";
+  return "This device did not return a location in time. Try again, use your phone for live sharing, or select your current point on the request map.";
 }
 
 function getPosition(enableHighAccuracy: boolean): Promise<GeolocationPosition> {
-  return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {
-    enableHighAccuracy,
-    timeout: enableHighAccuracy ? 15000 : 10000,
-    maximumAge: 15000,
-  }));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject({ code: 3, message: "Location request timed out" }), positionTimeout);
+    try {
+      navigator.geolocation.getCurrentPosition(
+        position => { clearTimeout(timer); resolve(position); },
+        error => { clearTimeout(timer); reject(error); },
+        { enableHighAccuracy, timeout: enableHighAccuracy ? 11000 : 7000, maximumAge: 15000 },
+      );
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
 }
 
 export async function currentLocation(force = false): Promise<LocatedPoint> {
