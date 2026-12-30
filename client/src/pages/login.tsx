@@ -17,11 +17,7 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-const signupSchema = loginSchema.extend({
-  fullName: z.string().min(1, "Full name is required"),
-  phone: z.string().min(1, "Phone number is required"),
-  emergencyContact: z.string().min(1, "Emergency contact is required"),
-});
+import { registration as signupSchema } from "@shared/validation";
 
 type LoginForm = z.infer<typeof loginSchema>;
 type SignupForm = z.infer<typeof signupSchema>;
@@ -57,7 +53,7 @@ export default function Login({ onAuthSuccess }: LoginProps) {
     mutationFn: async (data: LoginForm): Promise<LoginResponse> => {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json','X-Kavach-Browser':'1' },
         body: JSON.stringify(data),
       });
 
@@ -89,7 +85,7 @@ export default function Login({ onAuthSuccess }: LoginProps) {
     mutationFn: async (data: SignupForm): Promise<LoginResponse> => {
       const response = await fetch('/api/auth/signup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json','X-Kavach-Browser':'1' },
         body: JSON.stringify(data),
       });
 
@@ -125,175 +121,15 @@ export default function Login({ onAuthSuccess }: LoginProps) {
     signupMutation.mutate(data);
   };
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-600 to-blue-800 flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardContent className="p-8">
-          <div className="text-center mb-8">
-            <div className="w-20 h-20 bg-pink-600 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Shield className="h-8 w-8 text-white" />
-            </div>
-            <h1 className="text-3xl font-bold text-gray-900">Kavach</h1>
-            <p className="text-gray-600 mt-2">Your Safety, Our Priority</p>
-          </div>
-
-          <div className="space-y-6">
-            <div className="flex bg-gray-100 rounded-lg p-1">
-              <Button
-                type="button"
-                variant={!isSignup ? "default" : "ghost"}
-                className="flex-1"
-                onClick={() => setIsSignup(false)}
-                data-testid="button-switch-login"
-              >
-                Login
-              </Button>
-              <Button
-                type="button"
-                variant={isSignup ? "default" : "ghost"}
-                className="flex-1"
-                onClick={() => setIsSignup(true)}
-                data-testid="button-switch-signup"
-              >
-                Sign Up
-              </Button>
-            </div>
-
-            {!isSignup ? (
-              <form onSubmit={loginForm.handleSubmit(onLoginSubmit)} className="space-y-4">
-                <div>
-                  <Label htmlFor="username">Username</Label>
-                  <Input
-                    id="username"
-                    {...loginForm.register("username")}
-                    placeholder="Enter username"
-                    data-testid="input-username"
-                  />
-                  {loginForm.formState.errors.username && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {loginForm.formState.errors.username.message}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="password">Password</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    {...loginForm.register("password")}
-                    placeholder="Enter password"
-                    data-testid="input-password"
-                  />
-                  {loginForm.formState.errors.password && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {loginForm.formState.errors.password.message}
-                    </p>
-                  )}
-                </div>
-
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={loginMutation.isPending}
-                  data-testid="button-login"
-                >
-                  {loginMutation.isPending ? "Signing in..." : "Login"}
-                </Button>
-              </form>
-            ) : (
-              <form onSubmit={signupForm.handleSubmit(onSignupSubmit)} className="space-y-4">
-                <div>
-                  <Label htmlFor="signup-username">Username</Label>
-                  <Input
-                    id="signup-username"
-                    {...signupForm.register("username")}
-                    placeholder="Enter username"
-                    data-testid="input-signup-username"
-                  />
-                  {signupForm.formState.errors.username && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {signupForm.formState.errors.username.message}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="signup-password">Password</Label>
-                  <Input
-                    id="signup-password"
-                    type="password"
-                    {...signupForm.register("password")}
-                    placeholder="Enter password"
-                    data-testid="input-signup-password"
-                  />
-                  {signupForm.formState.errors.password && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {signupForm.formState.errors.password.message}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="fullName">Full Name</Label>
-                  <Input
-                    id="fullName"
-                    {...signupForm.register("fullName")}
-                    placeholder="Enter full name"
-                    data-testid="input-fullname"
-                  />
-                  {signupForm.formState.errors.fullName && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {signupForm.formState.errors.fullName.message}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="phone">Phone Number</Label>
-                  <Input
-                    id="phone"
-                    type="tel"
-                    {...signupForm.register("phone")}
-                    placeholder="Enter phone number"
-                    data-testid="input-phone"
-                  />
-                  {signupForm.formState.errors.phone && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {signupForm.formState.errors.phone.message}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <Label htmlFor="emergencyContact">Emergency Contact</Label>
-                  <Input
-                    id="emergencyContact"
-                    type="tel"
-                    {...signupForm.register("emergencyContact")}
-                    placeholder="Parent/Guardian number"
-                    data-testid="input-emergency-contact"
-                  />
-                  {signupForm.formState.errors.emergencyContact && (
-                    <p className="text-sm text-red-600 mt-1">
-                      {signupForm.formState.errors.emergencyContact.message}
-                    </p>
-                  )}
-                </div>
-
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={signupMutation.isPending}
-                  data-testid="button-signup"
-                >
-                  {signupMutation.isPending ? "Creating account..." : "Sign Up"}
-                </Button>
-              </form>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
+  const fields=isSignup?["username","fullName","phone","emergencyContact","password"]:["username","password"];
+  const labels:Record<string,string>={username:"Username",fullName:"Full name",phone:"Your mobile number",emergencyContact:"Trusted contact’s number",password:"Password"};
+  const hints:Record<string,string>={username:"username",fullName:"name",phone:"tel",emergencyContact:"off",password:isSignup?"new-password":"current-password"};
+  return <main className="entry"><header className="entry-bar"><span className="brand"><Shield size={25} aria-hidden="true"/>Kavach</span><a className="emergency-dial" href="tel:112">Call 112</a></header>
+    <div className="entry-body"><section className="entry-intro"><h1>Community help, <br/>close to home.</h1><p>Ask nearby helpers, choose who sees your location, or report an incident in your area.</p><p className="entry-note">In immediate danger? Call <a href="tel:112">112</a> directly. Kavach does not contact emergency services for you.</p></section>
+    <section className="entry-form" aria-labelledby="entry-heading"><h2 id="entry-heading">{isSignup?"Create an account":"Welcome back"}</h2><div className="entry-switch" role="group" aria-label="Account access">{[false,true].map(v=><button key={String(v)} data-testid={v?"button-switch-signup":"button-switch-login"} type="button" aria-pressed={isSignup===v} onClick={()=>setIsSignup(v)}>{v?"Sign up":"Sign in"}</button>)}</div>
+    <form noValidate onSubmit={isSignup?signupForm.handleSubmit(onSignupSubmit):loginForm.handleSubmit(onLoginSubmit)} className="space-y-4">{fields.map(k=>{
+     const id=(isSignup?"signup-":"")+k,err=(isSignup?signupForm.formState.errors:loginForm.formState.errors) as Record<string,{message?:string}>;
+     return <div key={id}><Label htmlFor={id}>{labels[k]}</Label><Input id={id} type={k==="password"?"password":k==="phone"||k==="emergencyContact"?"tel":"text"} autoComplete={hints[k]} required aria-invalid={!!err[k]} aria-describedby={err[k]?id+"-error":isSignup&&["password","emergencyContact"].includes(k)?id+"-hint":undefined} data-testid={"input-"+(isSignup&&["username","password"].includes(k)?"signup-":"")+(k==="fullName"?"fullname":k==="emergencyContact"?"emergency-contact":k)} {...(isSignup?signupForm.register(k as keyof SignupForm):loginForm.register(k as keyof LoginForm))}/>
+     {isSignup&&k==="password"&&<p className="field-help" id={id+"-hint"}>Use at least 10 characters.</p>}{k==="emergencyContact"&&<p className="field-help" id={id+"-hint"}>Use a number you have permission to contact. Numbers are not verified by Kavach.</p>}{err[k]&&<p id={id+"-error"} role="alert" className="field-error">{err[k].message}</p>}</div>})}
+     <Button data-testid={isSignup?"button-signup":"button-login"} className="entry-submit" type="submit" disabled={loginMutation.isPending||signupMutation.isPending}>{loginMutation.isPending||signupMutation.isPending?"Please wait…":isSignup?"Create account":"Sign in"}</Button></form></section></div></main>;
 }

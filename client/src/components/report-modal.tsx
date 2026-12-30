@@ -12,7 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { getAuthToken } from "@/lib/auth-utils";
+import { authHeaders,getAuthToken } from "@/lib/auth-utils";
 
 
 const reportSchema = z.object({
@@ -54,13 +54,13 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
-        body: JSON.stringify(data),
+        body: JSON.stringify({...data,datetime:new Date(data.datetime).toISOString()}),
       });
 
       if (!response.ok) {
-        throw new Error('Failed to submit report');
+        throw new Error((await response.json().catch(()=>null))?.message || 'Could not save report. Your draft is still here.');
       }
 
       return response.json();
@@ -90,7 +90,7 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-md mx-4 max-h-[90vh] overflow-y-auto" aria-describedby="report-dialog-description">
+      <DialogContent className="report-dialog w-[calc(100vw-2rem)] max-w-md max-h-[90dvh] overflow-y-auto" aria-describedby="report-dialog-description">
         <DialogHeader>
           <DialogTitle>Report Incident</DialogTitle>
         </DialogHeader>
@@ -98,17 +98,12 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
         <p id="report-dialog-description" className="text-sm text-slate-600">Add an incident and choose its actual location.</p>
         <form
           onSubmit={form.handleSubmit(onSubmit)}
-          className="space-y-4"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && e.target instanceof HTMLTextAreaElement) {
-              e.preventDefault();
-            }
-          }}
+          className="space-y-4 min-w-0 max-w-full"
         >
           <div>
             <Label htmlFor="incidentType">Incident Type</Label>
             <Select onValueChange={(value) => form.setValue("incidentType", value)}>
-              <SelectTrigger data-testid="select-incident-type">
+              <SelectTrigger id="incidentType" data-testid="select-incident-type">
                 <SelectValue placeholder="Select type..." />
               </SelectTrigger>
               <SelectContent>
@@ -131,14 +126,14 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
             <div className="flex space-x-2">
               <Input
                 id="location"
-                {...form.register("location")}
+                {...form.register("location",{onChange:()=>{form.setValue("latitude",undefined);form.setValue("longitude",undefined);}})}
                 placeholder="Enter address or choose a point below"
                 className="flex-1"
                 data-testid="input-location"
               />
 
             </div>
-            {isOpen && <LocationPicker title="Incident location" onChange={point => { form.setValue("latitude", point.latitude); form.setValue("longitude", point.longitude); form.setValue("location", point.latitude.toFixed(5) + ", " + point.longitude.toFixed(5), { shouldValidate: true }); }}/>}
+            {isOpen && <LocationPicker title="Incident location" value={form.watch("latitude")!=null&&form.watch("longitude")!=null?{latitude:form.watch("latitude")!,longitude:form.watch("longitude")!,source:"manual"}:null} onChange={point => { form.setValue("latitude", point.latitude); form.setValue("longitude", point.longitude); form.setValue("location", point.latitude.toFixed(5) + ", " + point.longitude.toFixed(5), { shouldValidate: true }); }}/>}
             {form.formState.errors.location && (
               <p className="text-sm text-red-600 mt-1">
                 {form.formState.errors.location.message}
@@ -148,7 +143,7 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
 
           <div>
             <Label htmlFor="description">Description</Label>
-            <Textarea
+            <Textarea maxLength={3000}
               id="description"
               {...form.register("description")}
               placeholder="Describe the incident..."
@@ -162,7 +157,7 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
             <Label htmlFor="datetime">Date & Time</Label>
             <Input
               id="datetime"
-              type="datetime-local"
+              type="datetime-local" className="min-w-0 max-w-full w-full"
               {...form.register("datetime")}
               data-testid="input-datetime"
             />
@@ -181,11 +176,12 @@ export default function ReportModal({ isOpen, onClose }: ReportModalProps) {
               data-testid="checkbox-anonymous"
             />
             <Label htmlFor="anonymous" className="text-sm">
-              Report anonymously
+              Hide my identity in the review dashboard and exports
             </Label>
           </div>
 
-          <div className="flex space-x-3 pt-4">
+          <p className="text-xs text-slate-600">Your account retains a private report history. Public map locations are approximate.</p>
+          <div className="flex flex-wrap gap-2 pt-4">
             <Button
               type="button"
               variant="outline"

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, timestamp, integer, decimal, boolean, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import {registration} from "./validation";
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -41,32 +42,21 @@ export const unsafeZones = pgTable("unsafe_zones", {
 });
 
 // Insert schemas
-export const insertUserSchema = createInsertSchema(users).omit({
-  id: true,
-  createdAt: true,
-});
-
-export const insertReportSchema = createInsertSchema(reports).omit({
-  id: true,
-  createdAt: true,
-}).extend({
-  latitude: z.union([z.string(), z.number()]).optional().transform(val => val ? String(val) : undefined),
-  longitude: z.union([z.string(), z.number()]).optional().transform(val => val ? String(val) : undefined),
-  datetime: z.union([z.string(), z.date()]).transform(val => {
-    if (typeof val === 'string') {
-      return new Date(val);
-    }
-    return val;
-  }),
-});
-
+export const insertUserSchema = registration;
+const coordinate = (max:number) => z.union([z.number(),z.string().trim().min(1)]).pipe(z.coerce.number().finite().min(-max).max(max)).transform(String);
+export const insertReportSchema = createInsertSchema(reports).omit({id:true,createdAt:true}).extend({
+  location:z.string().trim().min(1).max(250),incidentType:z.enum(["harassment","stalking","assault","theft","other"]),
+  description:z.string().trim().max(3000).optional(),latitude:coordinate(90).optional(),longitude:coordinate(180).optional(),
+  datetime:z.string().datetime({offset:true}).transform(v=>new Date(v)).refine(v=>v instanceof Date && Number.isFinite(v.getTime()) && v.getTime()<=Date.now()+60000,"Use a past or current date"),
+}).refine(v=>(v.latitude===undefined)===(v.longitude===undefined),"Supply both coordinates");
 export const insertUnsafeZoneSchema = createInsertSchema(unsafeZones).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
 }).extend({
-  latitude: z.union([z.string(), z.number()]).transform(val => String(val)),
-  longitude: z.union([z.string(), z.number()]).transform(val => String(val)),
+  latitude: coordinate(90),
+  longitude: coordinate(180),
+  radius:z.number().int().min(10).max(5000).optional(),name:z.string().trim().min(1).max(120),
 });
 
 // Types

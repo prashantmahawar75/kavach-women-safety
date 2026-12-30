@@ -1,5 +1,5 @@
 import { users, reports, unsafeZones, type User, type InsertUser, type Report, type InsertReport, type UnsafeZone, type InsertUnsafeZone } from "@shared/schema";
-import { db } from "./db";
+import { db, pool } from "./db";
 import { eq, desc, sql } from "drizzle-orm";
 import { distanceMeters, reportRisk } from './safety';
 
@@ -8,7 +8,7 @@ export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserById(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  createUser(user: InsertUser & {role:string}): Promise<User>;
   getAllUsers(): Promise<User[]>;
   deleteUser(id: string): Promise<void>;
   updateUserProfile(id: string, data: { fullName?: string; phone?: string; emergencyContact?: string }): Promise<User>;
@@ -26,7 +26,7 @@ export interface IStorage {
   getAllUnsafeZones(): Promise<UnsafeZone[]>;
   updateZoneReportCount(zoneId: string, count: number): Promise<void>;
   deleteUnsafeZone(id: string): Promise<void>;
-  getZonesWithReportCounts(): Promise<(UnsafeZone & { safetyRating: number; riskScore: number })[]>;
+  getZonesWithReportCounts(): Promise<(UnsafeZone & { safetyRating: number|null; riskScore: number|null })[]>;
   createOrUpdateZone(data: { name: string; latitude: string; longitude: string; radius?: number }): Promise<UnsafeZone>;
 }
 
@@ -41,7 +41,7 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
+  async createUser(insertUser: InsertUser & {role:string}): Promise<User> {
     const [user] = await db.insert(users).values(insertUser).returning();
     return user;
   }
@@ -56,33 +56,36 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteUser(id: string): Promise<void> {
-    await db.delete(users).where(eq(users.id, id));
+    const c=await pool.connect();
+    try { await c.query('BEGIN'); await c.query('SELECT pg_advisory_xact_lock(7142026)');
+      const user=await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[id]);
+      if(!user.rowCount) throw Object.assign(new Error('Account not found'),{status:404});
+      // Do not erase legitimate ledger or safety history as a side effect.
+      const active=await c.query("SELECT id FROM emergency_events WHERE (user_id=$1 OR helper_id=$1) AND status IN ('accepted','searching') UNION ALL SELECT id FROM help_bookings WHERE (user_id=$1 OR helper_id=$1) AND status IN ('accepted','searching')",[id]);
+      if(active.rowCount) throw Object.assign(new Error('Resolve active safety requests before removing this account.'),{status:409});
+      const history=await c.query("SELECT 1 FROM wallet_entries WHERE user_id=$1 UNION ALL SELECT 1 FROM emergency_events WHERE user_id=$1 OR helper_id=$1 UNION ALL SELECT 1 FROM help_bookings WHERE user_id=$1 OR helper_id=$1 UNION ALL SELECT 1 FROM emergency_offers WHERE helper_id=$1 UNION ALL SELECT 1 FROM help_offers WHERE helper_id=$1 UNION ALL SELECT 1 FROM emergency_messages WHERE recipient_id=$1 LIMIT 1",[id]);
+      if(history.rowCount) throw Object.assign(new Error('This account has retained safety or financial records. Use the reviewed erasure process.'),{status:409});
+      await c.query('UPDATE reports SET user_id=NULL WHERE user_id=$1',[id]);
+      await c.query('DELETE FROM live_locations WHERE user_id=$1',[id]);await c.query('DELETE FROM help_inbox WHERE user_id=$1',[id]);await c.query('DELETE FROM helpers WHERE user_id=$1',[id]);await c.query('DELETE FROM wallets WHERE user_id=$1 AND balance=0',[id]);
+      await c.query('DELETE FROM whatsapp_contacts WHERE user_id=$1',[id]);await c.query('DELETE FROM email_contacts WHERE user_id=$1',[id]);await c.query('DELETE FROM users WHERE id=$1',[id]);await c.query('COMMIT');
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
 
   async updateUserProfile(id: string, data: { fullName?: string; phone?: string; emergencyContact?: string }): Promise<User> {
-    console.log('Storage: Updating user profile for ID:', id);
-    console.log('Storage: Update data:', data);
-    
-    try {
-      const [user] = await db.update(users)
-        .set({
-          fullName: data.fullName,
-          phone: data.phone,
-          emergencyContact: data.emergencyContact,
-        })
-        .where(eq(users.id, id))
-        .returning();
-      
-      if (!user) {
-        throw new Error('User not found or update failed');
+    const c=await pool.connect();
+    try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(7142026)');
+      const orig=(await c.query("SELECT emergency_contact FROM users WHERE id=$1 FOR UPDATE",[id])).rows[0];if(!orig)throw Error('Account not found');
+      await c.query("UPDATE users SET full_name=COALESCE($2,full_name),phone=COALESCE($3,phone),emergency_contact=COALESCE($4,emergency_contact) WHERE id=$1",[id,data.fullName??null,data.phone??null,data.emergencyContact??null]);
+      if(data.emergencyContact!==undefined&&data.emergencyContact!==orig.emergency_contact){
+        await c.query("UPDATE emergency_events SET contact_consent=false,guardian_live_consent=false,contact_link_hash=NULL,contact_link_until=NULL WHERE user_id=$1 AND status IN ('searching','accepted')",[id]);
+        await c.query("UPDATE emergency_messages SET status='cancelled',detail='Trusted contact changed',phone=NULL,message='' WHERE recipient_id=$1 AND purpose='guardian' AND status IN ('pending','leased')",[id]);
+        await c.query("UPDATE email_contacts SET verified_at=NULL,opted_in=false,verify_hash=NULL,verify_until=NULL WHERE user_id=$1 AND kind='guardian'",[id]);
+        await c.query("UPDATE whatsapp_contacts SET opted_in=false,verified_at=NULL,consent_id=NULL,invite_hash=NULL,invite_until=NULL,bsuid_digest=NULL WHERE user_id=$1",[id]);
+        await c.query("UPDATE whatsapp_jobs SET link_hash=NULL,link_until=NULL,status=CASE WHEN status IN ('pending','retry') THEN 'cancelled' ELSE status END,detail=CASE WHEN status IN ('pending','retry') THEN 'Trusted contact changed.' ELSE detail END WHERE user_id=$1",[id]);
       }
-      
-      console.log('Storage: Profile updated successfully:', user.id);
-      return user;
-    } catch (error) {
-      console.error('Storage: Error updating user profile:', error);
-      throw error;
-    }
+      await c.query('COMMIT');
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+    const user=await this.getUserById(id);if(!user)throw Error('Account not found');return user;
   }
 
   async createReport(insertReport: InsertReport): Promise<Report> {
@@ -101,7 +104,8 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(reports.createdAt));
 
     return result.map(row => {
-      const { password, ...safeUser } = row.user || { password: undefined };
+      if(row.report.anonymous) return {...row.report,userId:null,user:undefined};
+      const safeUser = row.user ? {id:row.user.id,username:row.user.username,fullName:row.user.fullName} : undefined;
       return { ...row.report, user: row.user ? safeUser as Omit<User, 'password'> : undefined };
     });
   }
@@ -174,14 +178,15 @@ export class DatabaseStorage implements IStorage {
     return newZone;
   }
 
-  async getZonesWithReportCounts(): Promise<(UnsafeZone & { safetyRating: number; riskScore: number })[]> {
+  async getZonesWithReportCounts(): Promise<(UnsafeZone & { safetyRating: number|null; riskScore: number|null })[]> {
     const zones = await db.select().from(unsafeZones);
     const approved = await db.select().from(reports).where(eq(reports.status, 'approved'));
     return zones.map(zone => {
-      const nearby = approved.filter(report => report.latitude && report.longitude &&
+      const nearby = approved.filter(report => report.latitude!=null && report.longitude!=null &&
         distanceMeters(Number(zone.latitude), Number(zone.longitude), Number(report.latitude), Number(report.longitude)) <= (zone.radius || 100));
       const riskScore = Math.round(nearby.reduce((sum, report) => sum + reportRisk(report), 0) * 10) / 10;
       const reportCount = nearby.length;
+      if(!reportCount)return {...zone,reportCount:0,riskLevel:'unknown',riskScore:null,safetyRating:null};
       const riskLevel = riskScore >= 12 ? 'high' : riskScore >= 5 ? 'medium' : 'low';
       const safetyRating = Math.max(1, Math.min(5, Math.round((5 - riskScore / 5) * 10) / 10));
       return { ...zone, reportCount, riskLevel, riskScore, safetyRating };

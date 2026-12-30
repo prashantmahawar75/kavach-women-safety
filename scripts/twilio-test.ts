@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+const account='AC'+'a'.repeat(32),call='CA'+'b'.repeat(32),from='+911100000000',to='+919876543210',token='c'.repeat(32);
+Object.assign(process.env,{VOICE_PROVIDER:'twilio',TWILIO_ENABLED:'true',TWILIO_MODE:'test',TWILIO_TEST_CALL_ENABLED:'true',TWILIO_TEST_INLINE_APPROVED:'true',TWILIO_ACCOUNT_SID:account,TWILIO_AUTH_TOKEN:token,TWILIO_CALLER_ID:from,TWILIO_TEST_RECIPIENTS:to,LOCAL_DEMO:'true'});
+const {twilioConfig,twilioSend,twilioReceipt,twilioStatus,twilioSignature,validateTwilioSignature,TEST_TWIML}=await import('../server/twilio-provider');
+const c=twilioConfig('test')!;assert.ok(c);assert.equal(twilioConfig('production'),null);
+assert.match(TEST_TWIML,/voice="woman" language="en-US"/);assert.match(TEST_TWIML,/Kavach test call/i);assert.match(TEST_TWIML,/synthetic|example|sample/i);assert.match(TEST_TWIML,/28\.600/);assert.match(TEST_TWIML,/77\.200/);assert.match(TEST_TWIML,/<\/Say><Hangup\/>/);assert.doesNotMatch(TEST_TWIML,/SMS has been sent|WhatsApp has been sent|emergency services have been notified/i);
+let submissions=0;
+globalThis.fetch=async(url,init)=>{submissions++;assert.equal(String(url),'https://api.twilio.com/2010-04-01/Accounts/'+account+'/Calls.json');assert.equal(init?.method,'POST');assert.equal(new Headers(init?.headers).get('authorization'),'Basic '+Buffer.from(account+':'+token).toString('base64'));const b=new URLSearchParams(String(init?.body));assert.equal(b.get('From'),from);assert.equal(b.get('To'),to);assert.equal(b.get('Twiml'),TEST_TWIML);assert.equal(b.get('Url'),null);assert.equal(b.get('StatusCallback'),null);assert.equal(b.get('TimeLimit'),'90');assert.equal(b.get('Record'),'false');return new Response(JSON.stringify({account_sid:account,sid:call,to,from,status:'queued',direction:'outbound-api'}),{status:201});};
+assert.equal((await twilioSend(c,to)).status,'queued');assert.equal((await twilioSend(c,'+919876543212')).status,'unavailable');assert.equal(submissions,1,'Non-allowlisted numbers never submitted');
+globalThis.fetch=async()=>new Response(JSON.stringify({code:21217}),{status:400});assert.equal((await twilioSend(c,to)).status,'failed');
+globalThis.fetch=async()=>new Response(null,{status:503});assert.equal((await twilioSend(c,to)).status,'unknown');
+globalThis.fetch=async(url)=>{assert.equal(String(url),'https://api.twilio.com/2010-04-01/Accounts/'+account+'/Calls/'+call+'.json');return new Response(JSON.stringify({account_sid:account,sid:call,to,from,status:'completed',direction:'outbound-api'}));};
+assert.equal((await twilioReceipt(c,call,to))?.status,'completed');
+assert.equal(twilioStatus('no-answer').status,'failed');assert.equal(twilioStatus('busy').status,'failed');assert.equal(twilioStatus('completed').status,'completed');assert.equal(twilioStatus('in-progress').status,'queued');
+const u='https://kavach.example.test/api/providers/twilio/123/status',params={To:to,From:from,CallSid:call};
+const sig=createHmac('sha1',token).update(u+'CallSid'+call+'From'+from+'To'+to).digest('base64');assert.equal(twilioSignature(u,params,token),sig);assert.equal(validateTwilioSignature(u,params,sig,token),true);assert.equal(validateTwilioSignature(u,{...params,To:'+919876543212'},sig,token),false);
+const bin='https://handler.twilio.com/twiml/EH'+'a'.repeat(32);process.env.TWILIO_TEST_TWIML_URL=bin;
+const binConfig=twilioConfig('test')!;let binPosts=0;
+globalThis.fetch=async(url,init)=>{
+ const body=new URLSearchParams(String(init?.body));
+ if(String(url)===bin){assert.equal(body.get('AccountSid'),account);assert.equal(new Headers(init?.headers).get('x-twilio-signature'),twilioSignature(bin,{AccountSid:account},token));return new Response('<?xml version="1.0" encoding="UTF-8"?>\n'+TEST_TWIML);}
+ binPosts++;assert.equal(body.get('Url'),bin);assert.equal(body.get('Twiml'),null);assert.equal(body.get('TimeLimit'),null,'URL-only trial follows the supported guide parameters');return new Response(JSON.stringify({sid:call,account_sid:account,to,from,status:'queued',direction:'outbound-api'}),{status:201});};
+assert.equal((await twilioSend(binConfig,to)).status,'queued');assert.equal(binPosts,1);
+globalThis.fetch=async()=>new Response('<Response><Dial>112</Dial></Response>');assert.equal((await twilioSend(binConfig,to)).status,'unavailable');assert.equal(binPosts,1);
+const publicUrl='https://staging.example.test/api/providers/twilio/trial-message';process.env.TWILIO_TEST_TWIML_URL=publicUrl;assert.equal(twilioConfig('test'),null,'Arbitrary public URL refused');
+process.env.TWILIO_TEST_PUBLIC_ORIGIN='https://staging.example.test';
+const publicConfig=twilioConfig('test')!;assert.equal(publicConfig.testUrlKind,'public');
+globalThis.fetch=async(url,init)=>{if(String(url)===publicUrl){assert.equal(new Headers(init?.headers).get('authorization'),null);assert.equal(new Headers(init?.headers).get('x-twilio-signature'),null);return new Response(TEST_TWIML);}const b=new URLSearchParams(String(init?.body));assert.equal(b.get('Url'),publicUrl);return new Response(JSON.stringify({sid:call,account_sid:account,to,from,status:'queued',direction:'outbound-api'}),{status:201});};
+assert.equal((await twilioSend(publicConfig,to)).status,'queued');
+Object.assign(process.env,{TWILIO_MODE:'production',TWILIO_APPROVED_USE_CASE:'true',TWILIO_VERIFIED_RECIPIENTS:to,PUBLIC_APP_URL:'https://kavach.example.test',NOTIFICATION_MODE:'live'});const prod=twilioConfig('production')!;assert.ok(prod);assert.equal(twilioConfig('test'),null);
+globalThis.fetch=async(url,init)=>{const b=new URLSearchParams(String(init?.body));assert.equal(b.get('Twiml'),null);assert.match(b.get('Url')||'',/\/answer$/);assert.match(b.get('StatusCallback')||'',/\/status$/);assert.deepEqual(b.getAll('StatusCallbackEvent'),['initiated','ringing','answered','completed']);return new Response(JSON.stringify({sid:call,account_sid:account,to,from,status:'queued',direction:'outbound-api'}),{status:201});};
+assert.equal((await twilioSend(prod,to,'12345678-abcd-1234-9876-0123456789ab')).status,'queued');delete process.env.TWILIO_APPROVED_USE_CASE;assert.equal(twilioConfig('production'),null);console.log('PASS: Twilio mode separation, synthetic speech, exact transport, allowlist, uncertain/no-answer/completion, signed callback contract.');

@@ -25,10 +25,10 @@ export default function Map({ height = "h-96", onLocationSelect, onZoneClick, is
   const markers = useMemo(() => {
     const items: MapMarker[] = (zones || []).map(zone => ({
       id: zone.id, latitude: Number(zone.latitude), longitude: Number(zone.longitude), label: zone.name + " · " + zone.riskLevel + " risk",
-      color: zone.riskLevel === "high" ? "#dc2626" : zone.riskLevel === "medium" ? "#ea580c" : "#16a34a",
+      color: zone.riskLevel === "high" ? "#dc2626" : zone.riskLevel === "medium" ? "#ea580c" : zone.riskLevel==="unknown"?"#64748b":"#0f766e",
       radius: zone.radius || 100, onClick: onZoneClick ? () => onZoneClick(zone) : undefined,
     }));
-    if (location.point && !isAdmin) items.push({ ...location.point, id: "you", label: "Your last GPS fix", color: "#0284c7" });
+    if (location.point && !isAdmin) items.push({ ...location.point, id: "you", label: "Last device fix · "+new Date(location.point.capturedAt).toLocaleTimeString()+" · ±"+Math.round(location.point.accuracy)+" m", color: "#0284c7" });
     return [...items, ...liveMarkers];
   }, [zones, location.point, onZoneClick, isAdmin, liveMarkers]);
   async function locate() {
@@ -37,7 +37,7 @@ export default function Map({ height = "h-96", onLocationSelect, onZoneClick, is
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600">
-        {[["#16a34a", "Lower reported risk"], ["#ea580c", "Medium risk"], ["#dc2626", "High risk"], ["#0284c7", "Your position"]].map(([color, label]) =>
+        {[["#16a34a", "Lower reported risk"], ["#ea580c", "Medium risk"], ["#dc2626", "High risk"], ["#0284c7", "Your last fix"]].map(([color, label]) =>
           <span className="inline-flex items-center gap-1.5" key={label}><span className="h-2.5 w-2.5 rounded-full" style={{ background: color }}/>{label}</span>
         )}
       </div>

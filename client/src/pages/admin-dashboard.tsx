@@ -1,3 +1,4 @@
+import TwilioTestCard from '@/components/twilio-test-card';
 import HelpPage from './help';
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
-import { isUnauthorizedError, getAuthToken } from "@/lib/auth-utils";
+import { authHeaders,isUnauthorizedError, getAuthToken } from "@/lib/auth-utils";
 import { Shield, LogOut, Download, MapPin, User as UserIcon } from "lucide-react";
 import Map from "@/components/ui/map";
 import type { Report, User, UnsafeZone } from "@shared/schema";
@@ -59,7 +60,7 @@ export default function AdminDashboard() {
       const response = await fetch(`/api/reports/${reportId}/approve`, {
         method: 'PATCH',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
 
@@ -87,7 +88,7 @@ export default function AdminDashboard() {
 
   const rejectReportMutation = useMutation({
     mutationFn: async (id: string) => {
-      const response = await fetch(`/api/reports/${id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` }, body: JSON.stringify({ status: 'rejected' }) });
+      const response = await fetch(`/api/reports/${id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ status: 'rejected' }) });
       if (!response.ok) throw new Error('Could not reject report');
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['/api/reports'] }); queryClient.invalidateQueries({ queryKey: ['/api/zones'] }); },
@@ -100,7 +101,7 @@ export default function AdminDashboard() {
       const response = await fetch(`/api/reports/${reportId}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
 
@@ -130,7 +131,7 @@ export default function AdminDashboard() {
       const response = await fetch(`/api/users/${userId}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
 
@@ -161,7 +162,7 @@ export default function AdminDashboard() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
         body: JSON.stringify(zoneData),
       });
@@ -194,7 +195,7 @@ export default function AdminDashboard() {
       const response = await fetch(`/api/zones/${zoneId}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
 
@@ -244,7 +245,6 @@ export default function AdminDashboard() {
     const headers = [
       'Report ID',
       'User Name',
-      'User Phone',
       'Location',
       'Incident Type',
       'Description',
@@ -260,7 +260,6 @@ export default function AdminDashboard() {
     const csvRows = reports.map(report => [
       report.id,
       report.anonymous ? 'Anonymous' : (report.user?.fullName || report.user?.username || 'Unknown'),
-      report.anonymous ? 'N/A' : (report.user?.phone || 'N/A'),
       report.location,
       report.incidentType,
       report.description || 'N/A',
@@ -274,7 +273,7 @@ export default function AdminDashboard() {
 
     // Combine headers and rows
     const csvContent = [headers, ...csvRows]
-      .map(row => row.map(field => `"${String(field).replace(/"/g, '""')}"`).join(','))
+      .map(row => row.map(field => `"${String(field??'').replace(/^(\s*[=+@\-\t\r])/, "'$1").replace(/"/g, '""')}"`).join(','))
       .join('\n');
 
     // Create and download the file
@@ -310,7 +309,7 @@ export default function AdminDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center">
-              <div className="w-10 h-10 bg-pink-600 rounded-full flex items-center justify-center">
+              <div className="w-10 h-10 bg-teal-800 rounded-lg flex items-center justify-center">
                 <Shield className="h-5 w-5 text-white" />
               </div>
               <div className="ml-3">
@@ -319,10 +318,7 @@ export default function AdminDashboard() {
               </div>
             </div>
             <div className="flex items-center space-x-2">
-              <Button variant="ghost" size="sm" data-testid="button-admin-profile">
-                <UserIcon className="h-4 w-4" />
-              </Button>
-              <Button variant="ghost" size="sm" onClick={logout} data-testid="button-admin-logout">
+              <Button variant="ghost" size="sm" onClick={logout} aria-label="Sign out" data-testid="button-admin-logout">
                 <LogOut className="h-4 w-4" />
               </Button>
             </div>
@@ -332,11 +328,12 @@ export default function AdminDashboard() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <TwilioTestCard/>
         <Button className="mb-5 bg-teal-800" onClick={() => setShowHelp(true)}>Community help operations</Button><Tabs value={selectedTab} onValueChange={setSelectedTab}>
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="reports" data-testid="tab-reports">Reports Management</TabsTrigger>
-            <TabsTrigger value="users" data-testid="tab-users">User Management</TabsTrigger>
-            <TabsTrigger value="zones" data-testid="tab-zones">Zone Management</TabsTrigger>
+            <TabsTrigger value="reports" data-testid="tab-reports">Reports</TabsTrigger>
+            <TabsTrigger value="users" data-testid="tab-users">Users</TabsTrigger>
+            <TabsTrigger value="zones" data-testid="tab-zones">Areas</TabsTrigger>
           </TabsList>
 
           {/* Reports Tab */}
@@ -366,13 +363,13 @@ export default function AdminDashboard() {
                     <p className="text-gray-500">No reports found</p>
                   </div>
                 ) : (
-                  <Table>
+                  <Table className="admin-records">
                     <TableHeader>
                       <TableRow>
                         <TableHead>User</TableHead>
                         <TableHead>Location</TableHead>
                         <TableHead>Type</TableHead>
-                        <TableHead>Date</TableHead>
+                        <TableHead>Incident date</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead>Actions</TableHead>
                       </TableRow>
@@ -395,7 +392,7 @@ export default function AdminDashboard() {
                           <TableCell data-testid="text-admin-report-location">{report.location}</TableCell>
                           <TableCell className="min-w-48" data-testid="text-admin-report-type"><strong className="capitalize">{report.incidentType}</strong><p className="text-sm mt-2">{report.description || 'No description supplied'}</p></TableCell>
                           <TableCell data-testid="text-admin-report-date">
-                            {report.createdAt ? new Date(report.createdAt).toLocaleDateString() : 'Unknown date'}
+                            {report.datetime ? new Date(report.datetime).toLocaleDateString() : 'Unknown date'}
                           </TableCell>
                           <TableCell>
                             <Badge className={getStatusColor(report.status || 'pending')} data-testid="badge-admin-report-status">
@@ -419,7 +416,7 @@ export default function AdminDashboard() {
                             <Button
                               variant="destructive"
                               size="sm"
-                              onClick={() => deleteReportMutation.mutate(report.id)}
+                              onClick={()=>{if(window.confirm("Delete this report? This cannot be undone.")) deleteReportMutation.mutate(report.id);}}
                               disabled={deleteReportMutation.isPending}
                               data-testid={`button-delete-report-${report.id}`}
                             >
@@ -451,7 +448,7 @@ export default function AdminDashboard() {
                     <p className="text-gray-500">No users found</p>
                   </div>
                 ) : (
-                  <Table>
+                  <Table className="admin-records">
                     <TableHeader>
                       <TableRow>
                         <TableHead>User</TableHead>
@@ -481,7 +478,7 @@ export default function AdminDashboard() {
                             <Button
                               variant="destructive"
                               size="sm"
-                              onClick={() => deleteUserMutation.mutate(user.id)}
+                              onClick={()=>{if(window.confirm("Delete this user? This cannot be undone.")) deleteUserMutation.mutate(user.id);}}
                               disabled={deleteUserMutation.isPending}
                               data-testid={`button-delete-user-${user.id}`}
                             >
@@ -530,16 +527,14 @@ export default function AdminDashboard() {
                           >
                             <div className="flex items-center">
                               <div className={`w-4 h-4 rounded-full mr-3 ${
-                                (zone.reportCount || 0) >= 15 ? 'bg-red-500' :
-                                (zone.reportCount || 0) >= 6 ? 'bg-orange-500' :
-                                (zone.reportCount || 0) >= 4 ? 'bg-yellow-500' : 'bg-green-500'
+                                zone.riskLevel==="high"?"bg-red-600":zone.riskLevel==="medium"?"bg-orange-600":zone.riskLevel==="low"?"bg-teal-700":"bg-slate-500"
                               }`}></div>
                               <div>
                                 <p className="font-medium text-gray-900" data-testid="text-admin-zone-name">
                                   {zone.name}
                                 </p>
                                 <p className="text-sm text-gray-600" data-testid="text-admin-zone-reports">
-                                  {zone.reportCount || 0} reports
+                                  {zone.reportCount || 0} reports · {zone.riskLevel==="unknown"?"Not enough data":zone.riskLevel+" reported risk"}
                                 </p>
                                 <p className="text-sm text-gray-600" data-testid="text-admin-zone-coords">
                                   {Number(zone.latitude).toFixed(4)}, {Number(zone.longitude).toFixed(4)}
@@ -549,7 +544,7 @@ export default function AdminDashboard() {
                             <Button
                               variant="destructive"
                               size="sm"
-                              onClick={() => deleteZoneMutation.mutate(zone.id)}
+                              onClick={()=>{if(window.confirm("Delete this zone? This cannot be undone.")) deleteZoneMutation.mutate(zone.id);}}
                               disabled={deleteZoneMutation.isPending}
                               data-testid={`button-delete-zone-${zone.id}`}
                             >

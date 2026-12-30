@@ -1,3 +1,6 @@
+import WhatsAppConsentSettings from "@/components/whatsapp-consent-settings";
+import EmailFallbackSettings from "@/components/email-fallback-settings";
+import { contactDetails } from "@shared/validation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -9,14 +12,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
-import { getAuthToken } from "@/lib/auth-utils";
+import { authHeaders,getAuthToken } from "@/lib/auth-utils";
 import { Shield, User, Phone, UserCheck, ArrowLeft, Save } from "lucide-react";
 
-const profileSchema = z.object({
-  fullName: z.string().min(1, "Full name is required").max(100, "Full name is too long"),
-  phone: z.string().min(10, "Phone number must be at least 10 digits").max(20, "Phone number is too long"),
-  emergencyContact: z.string().min(10, "Emergency contact must be at least 10 digits").max(20, "Emergency contact is too long"),
-});
+const profileSchema = contactDetails;
 
 type ProfileForm = z.infer<typeof profileSchema>;
 
@@ -47,38 +46,38 @@ export default function ProfilePage({ onBack }: ProfilePageProps) {
         throw new Error('No authentication token found');
       }
 
-      console.log('Updating profile with data:', data);
+
       
       try {
         const response = await fetch('/api/auth/profile', {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
+            ...authHeaders(),
           },
           body: JSON.stringify(data),
         });
 
-        console.log('Response status:', response.status);
-        console.log('Response headers:', Object.fromEntries(response.headers.entries()));
+
+
         
         if (!response.ok) {
           let errorData;
           try {
             errorData = await response.json();
           } catch (parseError) {
-            console.error('Failed to parse error response:', parseError);
+
             errorData = { message: `HTTP ${response.status}: ${response.statusText}` };
           }
-          console.error('Profile update error:', errorData);
+
           throw new Error(errorData.message || `HTTP ${response.status}: ${response.statusText}`);
         }
 
         const result = await response.json();
-        console.log('Profile update successful:', result);
+
         return result;
       } catch (networkError) {
-        console.error('Network error during profile update:', networkError);
+
         if (networkError instanceof TypeError && networkError.message.includes('fetch')) {
           throw new Error('Network error: Unable to connect to server. Please check your connection.');
         }
@@ -86,7 +85,7 @@ export default function ProfilePage({ onBack }: ProfilePageProps) {
       }
     },
     onSuccess: (data) => {
-      console.log('Profile update mutation success:', data);
+
       toast({
         title: "Profile updated",
         description: "Your profile has been successfully updated.",
@@ -95,7 +94,7 @@ export default function ProfilePage({ onBack }: ProfilePageProps) {
       setIsEditing(false);
     },
     onError: (error: Error) => {
-      console.error('Profile update mutation error:', error);
+
       toast({
         title: "Update failed",
         description: error.message,
@@ -105,7 +104,7 @@ export default function ProfilePage({ onBack }: ProfilePageProps) {
   });
 
   const onSubmit = (data: ProfileForm) => {
-    console.log('Form submitted with data:', data);
+
     
     // Validate data before sending
     if (!data.fullName?.trim()) {
@@ -179,7 +178,7 @@ export default function ProfilePage({ onBack }: ProfilePageProps) {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><a className="emergency-dial mb-4" href="tel:112">Call 112</a>
         <div className="space-y-6">
           {/* Profile Information Card */}
           <Card>
@@ -361,6 +360,8 @@ export default function ProfilePage({ onBack }: ProfilePageProps) {
             </CardContent>
           </Card>
         </div>
+        <WhatsAppConsentSettings/>
+        <EmailFallbackSettings/>
       </main>
     </div>
   );

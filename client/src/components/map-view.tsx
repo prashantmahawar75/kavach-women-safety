@@ -20,7 +20,8 @@ export default function MapView({ markers, onSelect, focus, className = "h-64", 
   clickHandler.current = onSelect;
   const [tileError, setTileError] = useState(false);
   const [ready, setReady] = useState(false);
-  const fitted = useRef(false);
+  const fitted = useRef("");
+  const [recenter,setRecenter]=useState(0);
   const lastFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!element.current) return;
@@ -65,11 +66,12 @@ export default function MapView({ markers, onSelect, focus, className = "h-64", 
         marker.onClick?.();
       });
     }
-    if (fitMarkers && !fitted.current && bounds.isValid()) {
+    const group=markers.map(m=>m.id).sort().join(",")+":"+recenter;
+    if (fitMarkers && fitted.current!==group && bounds.isValid()) {
       instance.current.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
-      fitted.current = true;
+      fitted.current = group;
     }
-  }, [markers, ready, fitMarkers]);
+  }, [markers, ready, fitMarkers,recenter]);
   useEffect(() => {
     if (!ready || !focus || !instance.current) return;
     const key = focus.latitude + "," + focus.longitude;
@@ -79,6 +81,7 @@ export default function MapView({ markers, onSelect, focus, className = "h-64", 
   }, [focus, ready]);
   return <div className="relative isolate overflow-hidden rounded-xl bg-slate-100">
     <div ref={element} aria-label="Interactive map" className={className} data-testid="map-container"/>
+    {fitMarkers&&<button type="button" className="absolute z-[500] top-2 right-2 bg-white px-3 rounded border text-sm min-h-11" onClick={()=>setRecenter(n=>n+1)}>Fit all points</button>}
     {tileError && <p role="status" className="absolute bottom-8 left-2 right-2 z-[500] rounded-lg bg-white/95 p-2 text-xs text-slate-700 shadow">Some map tiles are unavailable. Location markers still show the reported coordinates.</p>}
   </div>;
 }

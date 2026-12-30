@@ -6,17 +6,17 @@ import { ArrowLeft, HandHeart, Wallet, Navigation, ShieldCheck, Bell, Radio, Clo
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { currentLocation, useDeviceLocation } from "@/lib/location";
+import { currentLocation, currentLiveLocation, preciseLocation, useDeviceLocation } from "@/lib/location";
 import { useTracking } from "@/hooks/use-tracking";
 import LocationPicker, { type SelectedLocation } from "@/components/location-picker";
 import EmergencyPanel from "@/components/emergency-panel";
 import LiveTracking from "@/components/live-tracking";
 
 type Booking = {
-  id: string; user_id: string; helper_id: string | null; helper_name?: string;
+  id: string; user_id: string; helper_id: string | null; helper_name?: string; helper_quiet?:boolean;
   status: string; latitude: number; longitude: number; note: string; created_at: string;
   offered_distance_meters?: number | null; offered_eta_minutes?: number | null;
-  notification_status?: { sms?: {status: string}; call?: {status: string} };
+  email_fallback_status?:string;notification_status?: { sms?: {status: string}; call?: {status: string} };
 };
 type HelpState = {
   balance: number; demo: boolean;
@@ -36,7 +36,7 @@ export default function HelpPage({onBack, admin = false, initialTab = "book"}: {
 function PageHeader({onBack, title}: {onBack:()=>void; title:string}) {
   return <header className="border-b bg-white"><div className="mx-auto flex max-w-[1500px] items-center justify-between gap-3 px-4 py-4 sm:px-8">
     <Button variant="ghost" onClick={onBack}><ArrowLeft className="mr-2 h-4 w-4"/>Home</Button>
-    <div className="font-bold tracking-tight text-slate-900">Kavach <span className="font-normal text-slate-500">/ {title}</span></div><ShieldCheck className="h-6 w-6 text-teal-700"/>
+    <div className="font-bold tracking-tight text-slate-900">Kavach <span className="font-normal text-slate-500">/ {title}</span></div><a className="emergency-dial whitespace-nowrap" href="tel:112">Call 112</a>
   </div></header>;
 }
 
@@ -72,7 +72,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
     setBusy(true);setError("");
     try {
       const point = selected?.source === "manual" ? selected : await currentLocation();
-      await action.mutateAsync({path:"/api/help/book",body:{latitude:point.latitude,longitude:point.longitude,note,...(point.source === "gps" ? {point,...(share ? {livePoint:point} : {})} : {})}});
+      await action.mutateAsync({path:"/api/help/book",body:{latitude:point.latitude,longitude:point.longitude,note,...(point.source === "gps" ? {point} : {}),...(share?{livePoint:point.source==="gps"&&preciseLocation(point)?point:await currentLiveLocation()}: {})}});
     } catch(e) { setError((e as Error).message); }
     finally {setBusy(false);}
   }
@@ -109,6 +109,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
             {active ? <div className="mt-5 space-y-4 rounded-xl border border-teal-200 bg-teal-50 p-4">
               <strong>{active.status==="searching"?"Finding your helper…":(active.helper_name||"Your helper")+" accepted"}</strong>
               {active.status==="searching" && active.offered_distance_meters != null && <p className="text-sm text-slate-600">Helper offer sent · {(active.offered_distance_meters/1000).toFixed(2)} km away · {active.offered_eta_minutes ? active.offered_eta_minutes+" min road ETA" : "Route ETA unavailable"}</p>}
+              {active.status==="accepted"&&<p role="status" className="text-sm text-slate-700">{active.helper_quiet?"Your helper is offline or hasn’t checked in recently. Arrival is not confirmed. You can cancel for a wallet refund.":"Acceptance does not confirm the helper has arrived."}</p>}
               {trackingCard(active)}
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" disabled={action.isPending} onClick={()=>action.mutate({path:"/api/help/bookings/"+active.id+"/cancel"})}>Cancel & refund</Button>
@@ -120,7 +121,8 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
               <label className="mb-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={share} onChange={e=>setShare(e.target.checked)} className="mt-1"/>Share moving GPS updates with my assigned helper while the request is active.</label>
               <label className="text-sm font-medium" htmlFor="help-note">What should your helper know?</label>
               <textarea id="help-note" value={note} onChange={e=>setNote(e.target.value)} maxLength={500} placeholder="Describe the help you need…" className="mt-2 min-h-20 w-full rounded-xl border p-3"/>
-              <Button className="mt-4 min-h-12 w-full bg-teal-800 hover:bg-teal-900" disabled={busy||action.isPending||data.balance<8900} onClick={book}><Navigation className="mr-2 h-4 w-4"/>{busy?"Getting location…":data.balance<8900?"Add wallet credit to book":"Request help · ₹89"}</Button>
+              {!data.demo&&data.balance<8900&&<p role="status" className="mt-3 text-sm text-slate-700">Wallet top-ups are not available. Free community SOS is on Home. For emergency services, <a href="tel:112" className="font-semibold underline">call 112</a>.</p>}
+              <Button className="mt-4 min-h-12 w-full bg-teal-800 hover:bg-teal-900" disabled={busy||action.isPending||data.balance<8900} onClick={book}><Navigation className="mr-2 h-4 w-4"/>{busy?"Getting location…":data.balance<8900?(data.demo?"Add demo credit to book":"Paid booking unavailable"):"Request help · ₹89"}</Button>
               <p className="mt-3 text-xs text-slate-500">If no helper accepts, your ₹89 is refunded automatically.</p>
             </>}
           </>}
@@ -133,7 +135,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
             {data.entries.map(e=><div key={e.id} className="flex justify-between gap-4 border-b py-3"><div><p className="capitalize">{e.kind}</p><p className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString()}</p></div><strong className={e.amount>0?"text-teal-700":""}>{e.amount>0?"+":""}{money(e.amount)}</strong></div>)}
           </>}
           {tab==="helper" && <>
-            <h2 className="flex items-center gap-2 text-xl font-semibold"><ShieldCheck className="h-6 w-6 text-teal-700"/>Helper dashboard</h2>
+            <h2 className="flex items-center gap-2 text-xl font-semibold"><a className="emergency-dial whitespace-nowrap" href="tel:112">Call 112</a>Helper dashboard</h2>
             <p className="my-3 text-sm text-slate-600">Earn ₹60 after completed community help. Three rejections in a day limit availability for 24 hours.</p>
             {!data.helper ? <form className="space-y-3" onSubmit={e=>{e.preventDefault();action.mutate({path:"/api/help/apply",body:{email}});}}><label htmlFor="helper-email" className="text-sm">Email for helper updates</label><Input id="helper-email" type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/><Button disabled={action.isPending}>Apply to be a helper</Button></form> :
               !data.helper.approved ? <p className="rounded-xl bg-amber-50 p-4 text-sm">Application received. An admin must approve your account.</p> :
@@ -149,7 +151,7 @@ function CommunityHelp({onBack, initialTab}: {onBack:()=>void;initialTab:Tab}) {
                 await action.mutateAsync({path:"/api/help/offers/"+o.id+"/accept",body:{shareConsent:!!tracking.helper?.location_consent}});
               }catch(e){setError((e as Error).message);}finally{setBusy(false);}
             }}>{tracking.helper?.location_consent?"Accept & share live location":"Accept"}</Button><Button variant="outline" disabled={action.isPending} onClick={()=>action.mutate({path:"/api/help/offers/"+o.id+"/reject"})}>Reject</Button></div></div>)}
-            {data.bookings.filter(b=>b.helper_id===user?.id&&b.status==="accepted").map(b=><div key={b.id} className="mt-5 space-y-3 rounded-xl bg-teal-50 p-4"><strong>Accepted request</strong><p className="text-sm">{b.note}</p>{trackingCard(b)}<p className="text-xs">SMS: {b.notification_status?.sms?.status||"pending"} · Call: {b.notification_status?.call?.status||"pending"}</p><p className="text-xs">The requester confirms completion to release your earning.</p></div>)}
+            {data.bookings.filter(b=>b.helper_id===user?.id&&b.status==="accepted").map(b=><div key={b.id} className="mt-5 space-y-3 rounded-xl bg-teal-50 p-4"><strong>Accepted request</strong><p className="text-sm">{b.note}</p>{trackingCard(b)}<p className="text-xs">SMS: {b.notification_status?.sms?.status||"pending"} · Call: {b.notification_status?.call?.status||"pending"}{b.email_fallback_status&&" · Email fallback: "+b.email_fallback_status}</p><p className="text-xs">The requester confirms completion to release your earning.</p></div>)}
           </>}
         </section>
         <aside className="space-y-4">
@@ -169,7 +171,7 @@ function AdminHelp({onBack}: {onBack:()=>void}) {
     <h1 className="mb-6 text-2xl font-bold">Community operations</h1>
     {error && <p role="alert">Could not load applications.</p>}{isLoading&&<p>Loading…</p>}
     <div className="grid gap-5 lg:grid-cols-2">
-      <section className="rounded-2xl border bg-white p-6"><h2 className="mb-4 text-lg font-semibold">Helper applications</h2>{data?.helpers.length===0&&<p>No applications yet.</p>}{data?.helpers.map(h=><div key={h.user_id} className="mb-3 rounded-xl border p-4"><strong>{h.full_name||h.username}</strong><p className="break-all text-sm text-slate-500">{h.email}</p><p className="my-2 text-sm">{h.approved?"Approved":"Awaiting review"}</p>{!h.approved&&<Button disabled={action.isPending} onClick={()=>action.mutate({path:"/api/help/admin/"+h.user_id+"/approve"})}>Approve helper</Button>}</div>)}</section>
+      <section className="rounded-2xl border bg-white p-6"><h2 className="mb-4 text-lg font-semibold">Helper applications</h2>{data?.helpers.length===0&&<p>No applications yet.</p>}{data?.helpers.map(h=><div key={h.user_id} className="mb-3 rounded-xl border p-4"><strong>{h.full_name||h.username}</strong><p className="break-all text-sm text-slate-500">{h.email}</p><p className="my-2 text-sm">{h.approved?"Approved by operator · email not verified":"Awaiting review"}</p>{h.approved&&<Button variant="outline" disabled={action.isPending} onClick={()=>{if(window.confirm("Suspend this helper’s access to new assignments?"))action.mutate({path:"/api/help/admin/"+h.user_id+"/suspend"});}}>Suspend approval</Button>}{!h.approved&&<Button disabled={action.isPending} onClick={()=>action.mutate({path:"/api/help/admin/"+h.user_id+"/approve"})}>Approve helper</Button>}</div>)}</section>
       <section className="rounded-2xl border bg-white p-6"><h2 className="mb-4 text-lg font-semibold">Recent bookings</h2>{data?.bookings.map(b=><div key={b.id} className="border-b py-3 text-sm"><strong className="capitalize">{b.status}</strong><p className="break-all text-slate-500">{b.id}</p></div>)}</section>
     </div>
   </main></div>;

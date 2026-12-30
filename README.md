@@ -1,5 +1,9 @@
 # kavach-women-safety -webApp
 
+## Release safety
+
+Read [the release checklist and operating contract](docs/SAFETY-RELEASE.md) before configuring live delivery.
+
 ## Overview
 
 Kavach is a women's safety application built with a modern full-stack architecture using React, Express, and PostgreSQL. The app provides real-time incident reporting, unsafe zone mapping, emergency services, and administrative management capabilities. It features a responsive web interface with interactive maps, user authentication, and role-based access control for both regular users and administrators.
@@ -39,7 +43,7 @@ Preferred communication style: Simple, everyday language.
 ### Authentication & Authorization
 - **User Roles**: Two-tier system (user/admin)
 - **Admin Access**: Configured using ADMIN_USERNAME and ADMIN_PASSWORD_HASH
-- **Token Storage**: localStorage for client-side JWT storage
+- **Token Storage**: same-origin HttpOnly, SameSite=Strict browser cookie, with server-revocable bearer tokens for API clients
 - **Protected Routes**: Middleware-based route protection with role verification
 - **Session Security**: HTTP-only approach with token-based authentication
 
