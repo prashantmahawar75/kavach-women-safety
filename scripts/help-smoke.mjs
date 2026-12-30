@@ -8,7 +8,7 @@ const availability=()=>({latitude:28.61,longitude:77.20,available:true,source:'g
 const a=await api('/api/auth/signup',null,{username:`requester${suffix}`,password,fullName:'Local Requester',phone:'+919000000001',emergencyContact:'+919000000002'});
 const b=await api('/api/auth/signup',null,{username:`helper${suffix}`,password,fullName:'Local Helper',phone:'+919000000003',emergencyContact:'+919000000004'});
 assert.equal(a.status,201);assert.equal(b.status,201);
-const adminPassword=fs.readFileSync('.local/admin.txt','utf8').split('Password: ')[1].trim();
+const adminPassword=(process.env.KAVACH_TEST_ADMIN_PASSWORD||fs.readFileSync('.local/admin.txt','utf8').split('Password: ')[1].trim());
 const admin=await api('/api/auth/login',null,{username:'admin',password:adminPassword});assert.equal(admin.status,200);
 const at=a.data.token,bt=b.data.token,dt=admin.data.token;
 assert.equal((await api('/api/help/apply',bt,{email:'helper@example.test'})).status,200);
@@ -30,9 +30,9 @@ hs=(await api('/api/help',bt,null,'GET')).data;assert.equal(hs.balance,6000);
 await api('/api/help/availability',bt,{available:false,shareConsent:false});
 await api('/api/help/book',at,{latitude:28.61,longitude:77.20});
 state=(await api('/api/help',at,null,'GET')).data;assert.equal(state.balance,17800);assert.equal(state.bookings[0].status,'unmatched');
-for(let i=0;i<3;i++){await api('/api/help/availability',bt,availability());await api('/api/help/book',at,{latitude:28.61,longitude:77.20});hs=(await api('/api/help',bt,null,'GET')).data;assert.equal((await api(`/api/help/offers/${hs.offers[0].id}/reject`,bt)).status,200);}
+for(let i=0;i<3;i++){const epoch=(await api('/api/help',bt,null,'GET')).data.helper.availability_epoch;assert.equal((await api('/api/help/availability',bt,{...availability(),epoch})).status,200);await api('/api/help/book',at,{latitude:28.61,longitude:77.20});hs=(await api('/api/help',bt,null,'GET')).data;assert.equal((await api(`/api/help/offers/${hs.offers[0].id}/reject`,bt)).status,200);}
 hs=(await api('/api/help',bt,null,'GET')).data;assert.equal(hs.helper.reject_count,3);assert.ok(new Date(hs.helper.blocked_until)>new Date());assert.ok(hs.inbox.some(item=>item.message.includes('blocked for 24 hours')));
 assert.equal((await api('/api/help/availability',bt,availability())).status,403);
 assert.equal((await api('/api/help/admin',at,null,'GET')).status,403);
 console.log('PASS: signup, admin approval, location availability, one-time demo credit, booking, duplicate prevention, acceptance, completion authorization, payout, automatic refund, rejection limit, block, inbox and admin authorization.');
-fs.writeFileSync('.local/test-accounts.json',JSON.stringify({requester:{username:a.data.user.username,password},helper:{username:b.data.user.username,password}},null,2));
+if(!process.env.KAVACH_TEST_ADMIN_PASSWORD)fs.writeFileSync('.local/test-accounts.json',JSON.stringify({requester:{username:a.data.user.username,password},helper:{username:b.data.user.username,password}},null,2));

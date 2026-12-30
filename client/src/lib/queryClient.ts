@@ -1,21 +1,18 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
-import { getAuthToken } from "./auth-utils";
+import { getAuthToken,authHeaders,removeAuthToken } from "./auth-utils";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    const detail=await res.json().catch(()=>null);const message=detail?.message||res.statusText;
+    if((res.status===401||res.status===403)&&getAuthToken()&&/token|session ended/i.test(message)){
+      removeAuthToken();if(typeof window!=="undefined")window.location.replace("/");
+    }
+    throw new Error(message||"Request failed. Please try again.");
+
   }
 }
 
-function getAuthHeaders(): Record<string, string> {
-  const token = getAuthToken();
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
-}
+const getAuthHeaders=authHeaders;
 
 export async function apiRequest(
   method: string,

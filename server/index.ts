@@ -1,23 +1,17 @@
 import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
+import {isWhatsAppWebhook} from "./whatsapp";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 
 const app = express();
-app.use(express.json());
+const normalJson=express.json({limit:"100kb"}),waRaw=express.raw({type:"application/json",limit:"3mb",inflate:false});
+  app.use((req,res,next)=>isWhatsAppWebhook(req)?waRaw(req,res,next):normalJson(req,res,next));
 app.use(express.urlencoded({ extended: false }));
 
 app.use((req, res, next) => {
   const start = Date.now();
-  const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
+  const path = /^\/api\/(contact-location|email-alert|email-stop|email-consent|whatsapp-join|whatsapp-alert|providers\/(?:plivo|twilio))\//.test(req.path)?"/api/private-callback/[redacted]":req.path;
   res.on("finish", () => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
@@ -43,7 +37,7 @@ app.use((req, res, next) => {
     const message = err.message || "Internal Server Error";
 
     res.status(status).json({ message });
-    console.error(err);
+    console.error("Request failed",status);
   });
 
   // importantly only setup vite in development and after

@@ -11,7 +11,7 @@ import ZoneInfoModal from "@/components/zone-info-modal";
 import ProfilePage from "@/pages/profile";
 import HelpPage from "./help";
 import { useTracking } from "@/hooks/use-tracking";
-import { currentLocation, useDeviceLocation } from "@/lib/location";
+import { currentLocation, preciseLocation, recentLocation, useDeviceLocation } from "@/lib/location";
 import { sessionMarkers } from "@/components/live-tracking";
 import type { MapZone } from "@/types";
 import type { Report } from "@shared/schema";
@@ -23,6 +23,7 @@ export default function UserDashboard() {
   const [selectedZone,setSelectedZone] = useState<MapZone|null>(null);
   const {user,logout} = useAuth();
   const location = useDeviceLocation();
+  const recent=location.status==="ready"&&recentLocation(location.point), precise=recent&&preciseLocation(location.point,60000);
   const tracking = useTracking();
   const {data: reports=[],isLoading,error} = useQuery<Report[]>({queryKey:["/api/reports"]});
   const liveMarkers = tracking.sessions.flatMap(sessionMarkers);
@@ -47,6 +48,7 @@ export default function UserDashboard() {
           <Button variant="ghost" onClick={()=>setPage("wallet")}><Wallet className="mr-2 h-4 w-4"/>Wallet</Button>
         </nav>
         <div className="flex items-center gap-1">
+          <a href="tel:112" className="emergency-dial px-2 sm:px-4">Call 112</a>
           <Button variant="ghost" size="sm" onClick={()=>setPage("profile")} data-testid="button-profile" aria-label="Profile"><UserCircle className="h-5 w-5"/></Button>
           <Button variant="ghost" size="sm" onClick={logout} data-testid="button-logout" aria-label="Log out"><LogOut className="h-5 w-5"/></Button>
         </div>
@@ -63,7 +65,7 @@ export default function UserDashboard() {
         <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div><h3 className="text-lg font-bold">Explore safety zones</h3><p className="text-xs text-slate-500">Tap a reported area to see details.</p></div>
-            <span className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium "+(location.point&&location.status!=="error"?"bg-emerald-50 text-emerald-800":"bg-slate-100 text-slate-600")}><LocateFixed className="h-3.5 w-3.5"/>{location.point&&location.status!=="error"?"Location available":"Locate yourself"}</span>
+            <span className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium "+(precise?"bg-emerald-50 text-emerald-800":"bg-slate-100 text-slate-600")}><LocateFixed className="h-3.5 w-3.5"/>{precise?"Location available":recent?"Approximate location":location.point?"Last known location":"Locate yourself"}</span>
           </div>
           <Map height="h-[52vh] min-h-[360px] xl:h-[calc(100vh-255px)] xl:min-h-[500px]" liveMarkers={liveMarkers} onZoneClick={setSelectedZone}/>
         </section>
@@ -77,8 +79,8 @@ export default function UserDashboard() {
           </section>
           <section className="rounded-2xl border bg-white p-4">
             <h3 className="text-sm font-semibold">Your location</h3>
-            <div className="my-3 flex items-start gap-2"><span className={"mt-1 h-2.5 w-2.5 shrink-0 rounded-full "+(location.status==="ready"?"bg-emerald-500":"bg-slate-300")}/><div className="min-w-0">
-              <p className="text-sm font-medium">{location.status==="ready"?"GPS available":location.status==="locating"?"Getting location…":location.status==="error"?"GPS needs attention":"Location inactive"}</p>
+            <div className="my-3 flex items-start gap-2"><span className={"mt-1 h-2.5 w-2.5 shrink-0 rounded-full "+(precise?"bg-emerald-500":"bg-slate-300")}/><div className="min-w-0">
+              <p className="text-sm font-medium">{precise?"Recent device fix":recent?"Approximate device fix":location.status==="locating"?"Getting location…":location.status==="error"?"GPS needs attention":location.point?"Last known only · not live":"Location inactive"}</p>
               <p className="mt-1 text-xs text-slate-500">{location.point ? "Last fix "+new Date(location.point.capturedAt).toLocaleTimeString()+" · ±"+Math.round(location.point.accuracy)+" m" : "Enable GPS to find support near you."}</p>
             </div></div>
             <Button variant="outline" className="w-full" disabled={location.status==="locating"} onClick={()=>void currentLocation(true).catch(()=>{})}><LocateFixed className="mr-2 h-4 w-4"/>Refresh location</Button>

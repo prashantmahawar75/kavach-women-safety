@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';import {advanceZoneState,type ZoneMonitorState} from '../client/src/lib/zone-entry';
+const now=Date.now(),gps=(longitude=77.2,accuracy=20,capturedAt=now)=>({latitude:28.6,longitude,accuracy,capturedAt:new Date(capturedAt).toISOString(),source:'gps' as const});
+const zones=[{id:'a',name:'Area A',latitude:'28.60',longitude:'77.20',riskLevel:'medium',radius:1000,reportCount:2},{id:'b',name:'Area B',latitude:'28.60',longitude:'77.20',riskLevel:'high',radius:1000,reportCount:4},{id:'low',name:'Low',latitude:'28.60',longitude:'77.20',riskLevel:'low',radius:1000,reportCount:1},{id:'unknown',name:'Unknown',latitude:'28.60',longitude:'77.20',riskLevel:'unknown',radius:1000,reportCount:0}] as const;
+let state:ZoneMonitorState={};
+let x=advanceZoneState(state,zones,gps(),now);assert.deepEqual(x.entered.map(z=>z.id).sort(),['a','b']);state=x.state;
+x=advanceZoneState(state,zones,gps(),now+1000);assert.equal(x.entered.length,0);
+x=advanceZoneState(state,zones,gps(77.2102,80),now+2000);assert.equal(x.entered.length,0);assert.ok(x.active.length>=1,'Boundary jitter does not clear warning');
+x=advanceZoneState(state,zones,gps(77.23),now+3000);assert.equal(x.active.length,0);state=x.state;
+x=advanceZoneState(state,zones,gps(77.2,20,now+5000),now+5000);assert.equal(x.entered.length,2,'Genuine exit/re-entry always restores visual alert');assert.equal(x.soundEntered.length,0,'Cooldown suppresses repeated sound, not visual entry');
+x=advanceZoneState({},zones,gps(77.2,5000),now);assert.equal(x.entered.length,0);assert.equal(x.status,'uncertain');
+x=advanceZoneState({},zones,gps(77.2,20,now-121000),now);assert.equal(x.entered.length,0);assert.equal(x.status,'stale');
+x=advanceZoneState({},zones,{...gps(),source:'manual'},now);assert.equal(x.entered.length,0);
+console.log('PASS: medium/high entry, overlapping zones, low/unknown ignored, hysteresis, cooldown, coarse/stale/manual GPS rejected.');

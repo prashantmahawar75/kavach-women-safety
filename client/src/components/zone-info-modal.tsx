@@ -15,7 +15,7 @@ export default function ZoneInfoModal({ isOpen, onClose, zone }: ZoneInfoModalPr
     switch (riskLevel) {
       case 'high': return 'text-red-600';
       case 'medium': return 'text-orange-600';
-      default: return 'text-yellow-600';
+      default: return 'text-slate-700';
     }
   };
 
@@ -23,13 +23,13 @@ export default function ZoneInfoModal({ isOpen, onClose, zone }: ZoneInfoModalPr
     switch (riskLevel) {
       case 'high': return 'bg-red-500';
       case 'medium': return 'bg-orange-500';
-      default: return 'bg-yellow-500';
+      default: return 'bg-slate-500';
     }
   };
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-md mx-4">
+      <DialogContent className="w-[calc(100vw-2rem)] max-w-md">
         <DialogHeader>
           <DialogTitle>Zone Information</DialogTitle>
         </DialogHeader>
@@ -49,9 +49,9 @@ export default function ZoneInfoModal({ isOpen, onClose, zone }: ZoneInfoModalPr
                 </p>
               </div>
               <div>
-                <p className="text-gray-600">Risk Level</p>
+                <p className="text-gray-600">Reported risk</p>
                 <p className={`font-semibold text-xl capitalize ${getRiskColor(zone.riskLevel)}`} data-testid="text-risk-level">
-                  {zone.riskLevel}
+                  {zone.riskLevel==="unknown"?"Not enough data":zone.riskLevel}
                 </p>
               </div>
             </div>
@@ -66,7 +66,7 @@ export default function ZoneInfoModal({ isOpen, onClose, zone }: ZoneInfoModalPr
             </div>
           </div>
 
-          <div className="pt-4">
+          <p className="text-sm text-slate-600">Based on approved reports, not a guarantee of safety.</p><div className="pt-4">
             <Button 
               className="w-full" 
               onClick={onClose}

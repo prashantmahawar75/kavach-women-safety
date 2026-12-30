@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getAuthToken, removeAuthToken } from "@/lib/auth-utils";
+import { authHeaders,getAuthToken, removeAuthToken } from "@/lib/auth-utils";
 import type { AuthUser } from "@/types";
 
 export function useAuth() {
@@ -15,7 +15,7 @@ export function useAuth() {
 
       const response = await fetch('/api/auth/me', {
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
 
@@ -31,7 +31,10 @@ export function useAuth() {
     },
   });
 
-  const logout = () => {
+  const logout = async () => {
+    try{const r=await fetch('/api/auth/logout',{method:'POST',headers:authHeaders()});if(!r.ok&&r.status!==401&&r.status!==403)throw Error();}
+    catch{window.alert("Sign-out could not be confirmed. Reconnect and retry before leaving this device.");return;}
+
     removeAuthToken();
     queryClient.clear();
     window.location.href = '/';

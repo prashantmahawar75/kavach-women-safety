@@ -13,14 +13,14 @@ for(let i=0;i<3;i++){
  assert.equal(r.status,201);accounts.push(r.data);
 }
 const [requester,helper,stranger]=accounts;
-const admin=await api('/api/auth/login',null,{username:'admin',password:fs.readFileSync('.local/admin.txt','utf8').split('Password: ')[1].trim()});
+const admin=await api('/api/auth/login',null,{username:'admin',password:(process.env.KAVACH_TEST_ADMIN_PASSWORD||fs.readFileSync('.local/admin.txt','utf8').split('Password: ')[1].trim())});
 assert.equal(admin.status,200);
 const gps=(latitude=20.2,longitude=78.8)=>({latitude,longitude,accuracy:10,capturedAt:new Date().toISOString(),source:'gps'});
 const rt=requester.token,ht=helper.token,st=stranger.token;
 await api('/api/help/apply',ht,{email:'tracking@example.test'});
 await api('/api/help/admin/'+helper.user.id+'/approve',admin.data.token);
 await api('/api/emergencies/helper-location',ht,{...gps(),available:true,shareConsent:true});
-const result=await api('/api/emergencies',rt,{...gps(),locationConsent:true,contactConsent:false});
+const result=await api('/api/emergencies',rt,{...gps(),locationConsent:true,liveConsent:true,contactConsent:false});
 assert.equal(result.status,200);let id=result.data.event.id;
 let list=await api('/api/tracking',rt,null,'GET');
 assert.equal(list.status,200);assert.equal(list.data[0].sharing,true);assert.equal(list.data[0].peer,null);
@@ -53,7 +53,7 @@ assert.equal((await api('/api/tracking',rt,null,'GET')).data.find(s=>s.id===id).
 assert.equal((await api('/api/help/bookings/'+id+'/complete',rt,{})).status,200);
 assert.equal((await api('/api/tracking',rt,null,'GET')).data.length,0);
 await api('/api/emergencies/helper-location',ht,{available:false,shareConsent:false});
-const manual=await api('/api/emergencies',rt,{latitude:20.2,longitude:78.8,source:'manual',locationConsent:true,contactConsent:false});
+const manual=await api('/api/emergencies',rt,{latitude:20.2,longitude:78.8,source:'manual',locationConsent:true,liveConsent:true,contactConsent:false});
 assert.equal(manual.status,200);assert.equal(manual.data.event.initial_source,'manual');
 list=await api('/api/tracking',rt,null,'GET');assert.equal(list.data[0].sharing,false);assert.equal(list.data[0].self,null);
 await api('/api/emergencies/'+manual.data.event.id+'/close',rt,{});

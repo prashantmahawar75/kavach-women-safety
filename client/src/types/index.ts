@@ -19,7 +19,7 @@ export interface MapZone {
   longitude: string;
   reportCount: number;
   radius?: number;
-  riskLevel: 'low' | 'medium' | 'high';
+  riskLevel: 'low' | 'medium' | 'high' | 'unknown';
 }
 
 export interface EmergencyData {
